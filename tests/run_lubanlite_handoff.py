@@ -67,7 +67,10 @@ static bool s_handoff_requested, s_handoff_done;
 static unsigned s_handoff_generation;
 static uint64_t s_handoff_at_ms;
 static void iap2_session_advance(void *session, uint64_t at) { assert(session && at==now); }
-static void tunnel_send_gnss(uint64_t at) { assert(at==now); }
+static int sender;
+static void carplay_gnss_send(void *owner, void *session, uint64_t at) {
+    assert(owner == &sender && session == s_tunnel.session && at == now);
+}
 '''
 source += function('platform/rtcp_bt_zephyr.c', 'unsigned rtcp_bt_lubanlite_bootstrap_generation(void)')
 source += function('platform/rtcp_bt_zephyr.c', 'int rtcp_bt_lubanlite_handoff(unsigned generation)')
