@@ -267,7 +267,10 @@ def main(temp, listener):
     if '--expect-no-framebuffer' in sys.argv[3:]:
         display = subprocess.run([*command, '--display'], stdout=subprocess.DEVNULL,
                                  stderr=subprocess.PIPE, timeout=5)
-        assert display.returncode == 1 and b'could not open the framebuffer launcher' in display.stderr, display.stderr
+        # The launcher may initialize before the MPP backend opens the framebuffer.
+        display_errors = (b'Android Auto could not open the framebuffer launcher',
+                          b'Android Auto could not open the ArtInChip video backend')
+        assert display.returncode == 1 and any(error in display.stderr for error in display_errors), display.stderr
     audio = '--test-playback' in sys.argv[3:]
     mic = '--test-capture' in sys.argv[3:]
     status_first = '--mic-status-first' in sys.argv[3:]
