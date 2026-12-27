@@ -54,9 +54,11 @@ cmake --install build/clients --prefix "$PWD/build/prefix"
 
 Use the prefix in CMAKE_PREFIX_PATH. Link carplay::client from find_package(carplay-client CONFIG REQUIRED) or androidauto::client from find_package(androidauto-client CONFIG REQUIRED). Open separate command and event handles. Reconnect and reclaim display ownership when the service restarts. See [CarPlay](platform/linux/carplay_client.h) and [Android Auto](platform/linux/androidauto_client.h).
 
+The CarPlay HMI can fetch album, progress, maneuver, lane, phone UTC and GNSS information with cp_client_details when CP_CAP_DETAILS is present. Match its session to the current state. Fetch JPEG or PNG data with cp_client_cover only when artwork_revision changes. The optional CP_CAP_SIMULATION capability enables fixed points and routes for the wireless tunnel. A configured serial GNSS device takes precedence. See the [wire protocol and units](https://github.com/boa-z/luban-carplay-external/blob/main/docs/IPC.md).
+
 ## Linux services
 
-The following source build uses sibling directories for [rt-carplay](https://github.com/boa-z/rt-carplay) at 97f017313c6fa0b29e4234d8fb4a9211d5eade08 and [mbedTLS](https://github.com/boa-z/mbedtls) 2.28. It builds carplayd and the projection-receiver diagnostic tool.
+The following source build uses sibling directories for [rt-carplay](https://github.com/boa-z/rt-carplay) at 61ddfd20dd9a95afeba6ebe4d8bedcf29a8c7bff and [mbedTLS](https://github.com/boa-z/mbedtls) 2.28. It builds carplayd and the projection-receiver diagnostic tool.
 
 ~~~sh
 cmake -S . -B build/linux -DRTCP_ROOT="$PWD/../rt-carplay" -DRTCP_MBEDTLS_DIR="$PWD/../mbedtls" -DCARPLAY_BUILD_TESTS=ON

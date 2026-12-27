@@ -76,6 +76,15 @@ static void run_client(const char *directory)
     assert(cp_client_claim(observer, true) == CP_ESTATE);
     assert(cp_client_claim(client, true) == CP_OK);
     assert(cp_client_status(client, &state) == CP_OK);
+    cp_details details;
+    assert(cp_client_details(client, &details) == CP_OK);
+    assert(details.session == 5 && details.has_elapsed && details.elapsed_ms == 1200);
+    assert(!strcmp(details.album, "Side A") && !strcmp(details.remaining, "12 km"));
+    assert(!strcmp(details.maneuvers[0], "Right / 20 m") && !strcmp(details.lanes, "lR"));
+    assert(details.has_zone && details.offset_minutes == 480 && details.utc >= 1767225600);
+    static uint8_t cover[CP_COVER_MAX];
+    assert(cp_client_cover(client, details.artwork_revision, cover) == 4 && !memcmp(cover, "A\0BC", 4));
+    assert(cp_client_cover(client, details.artwork_revision + 1, cover) == CP_ENOENT);
     assert(state.session == 5 && state.stream == 3 && !strcmp(state.title, "Track name"));
     assert(cp_client_watch(client) == CP_ESTATE);
     cp_request request = { .command = CP_RELEASE, .session = 5, .stream = 2 };
@@ -280,6 +289,12 @@ int main(void)
     close(slow_viewer);
     close(owner);
     demo_ipc_step(&ipc, &options, NULL);
+    demo_track_update(&(rtcp_now_playing_details_t){ .item.album = "Side\nA", .has_elapsed = true, .elapsed_ms = 1200, .has_artwork = true, .artwork = (const uint8_t *)"A\0BC", .artwork_length = 4 }, NULL);
+    demo_device_time(&(rtcp_device_time_t){ .has_unix_seconds = true, .unix_seconds = 1767225600, .has_time_zone_offset = true, .time_zone_offset_minutes = 480 }, NULL);
+    demo_maneuver(&(rtcp_route_maneuver_t){ .index = 42, .description = "Right", .distance = "20 m" }, NULL);
+    rtcp_lane_t lanes[] = { { .angle_count = 1, .angles = { -90 } }, { .has_highlight_angle = true, .highlight_angle = 90 } };
+    demo_lanes(&(rtcp_lane_guidance_t){ .index = 5, .lanes = lanes, .lane_count = 2 }, NULL);
+    demo_route_update(&(rtcp_route_details_t){ .guidance.distance_remaining = "12 km", .maneuver_indices = (uint16_t[]){ 42 }, .maneuver_index_count = 1, .has_lane_index = true, .lane_index = 5 }, NULL);
     verify_client(directory, &ipc, &options);
     demo_ipc_close(&ipc, directory);
     assert(rmdir(directory) == 0);

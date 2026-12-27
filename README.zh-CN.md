@@ -54,9 +54,11 @@ cmake --install build/clients --prefix "$PWD/build/prefix"
 
 将安装目录加入 CMAKE_PREFIX_PATH。用 find_package(carplay-client CONFIG REQUIRED) 导入 carplay::client，或用 find_package(androidauto-client CONFIG REQUIRED) 导入 androidauto::client。命令和事件使用独立连接，服务重启后重新连接并申请显示权。接口见 [CarPlay](platform/linux/carplay_client.h) 和 [Android Auto](platform/linux/androidauto_client.h)。
 
+主 HMI 在 CP_CAP_DETAILS 可用时调用 cp_client_details，读取专辑、进度、转向、车道、手机 UTC 和 GNSS 状态。先匹配当前会话，再在 artwork_revision 变化时通过 cp_client_cover 取 JPEG 或 PNG。CP_CAP_SIMULATION 用于无线定位测试，配置串口 GNSS 时由串口提供数据。字段与单位见 [IPC 指南](https://github.com/boa-z/luban-carplay-external/blob/main/docs/IPC.md)。
+
 ## Linux 服务
 
-将 [rt-carplay](https://github.com/boa-z/rt-carplay) 的 97f017313c6fa0b29e4234d8fb4a9211d5eade08 与 [mbedTLS](https://github.com/boa-z/mbedtls) 2.28 放在本仓库同级目录。以下命令生成 carplayd 与前台诊断程序 projection-receiver。
+将 [rt-carplay](https://github.com/boa-z/rt-carplay) 的 61ddfd20dd9a95afeba6ebe4d8bedcf29a8c7bff 与 [mbedTLS](https://github.com/boa-z/mbedtls) 2.28 放在本仓库同级目录。以下命令生成 carplayd 与前台诊断程序 projection-receiver。
 
 ~~~sh
 cmake -S . -B build/linux -DRTCP_ROOT="$PWD/../rt-carplay" -DRTCP_MBEDTLS_DIR="$PWD/../mbedtls" -DCARPLAY_BUILD_TESTS=ON

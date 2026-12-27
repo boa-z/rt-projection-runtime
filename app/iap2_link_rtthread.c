@@ -26,7 +26,7 @@
 #include "airplay_info_plist.h"
 #include "carplay_app.h"
 #include "carplay_mfi_provider.h"
-#include "gnss_demo.h"
+#include "gnss_sender.h"
 #include "iap2_session.h"
 #include "launcher_preferences.h"
 #include "rtcp/rtcp.h"
@@ -103,9 +103,7 @@ typedef struct
 
 static iap2_link_t s_link;
 static iap2_link_t s_tunnel;
-static carplay_gnss_status_t s_gnss;
-static uint64_t s_gnss_next_ms, s_gnss_start_ms;
-static unsigned s_gnss_revision;
+static carplay_gnss_sender_t sender;
 static bool s_handoff_requested;
 static atomic_bool s_handoff_done;
 static unsigned s_handoff_generation;
@@ -352,10 +350,10 @@ static int link_session_create(iap2_link_t *link, const rtcp_mfi_provider_t *mfi
     link->session = iap2_session_create(&config);
     if (config.airplay_tunnel && link->session)
     {
-        s_gnss = (carplay_gnss_status_t){ .tunnel = true, .advertised = config.identity.provide_location };
-        s_gnss_next_ms = 0;
-        s_gnss_revision = 0;
-        carplay_gnss_publish_status(&s_gnss);
+        sender.status = (carplay_gnss_status_t){ .tunnel = true, .advertised = config.identity.provide_location };
+        sender.next_ms = 0;
+        sender.revision = 0;
+        carplay_gnss_publish_status(&sender.status);
     }
     return link->session != NULL ? RTCP_OK : RTCP_ENOMEM;
 }
@@ -1091,62 +1089,6 @@ bool carplay_iap2_tunnel_bytes(const uint8_t *bytes, size_t len, void *context)
     return s_tunnel.error == RTCP_OK;
 }
 
-static void tunnel_send_gnss(uint64_t now)
-{
-    unsigned requested = iap2_session_location_requested(s_tunnel.session);
-    if (requested != s_gnss.requested)
-    {
-        s_gnss.requested = requested;
-        s_gnss_next_ms = now;
-        carplay_gnss_publish_status(&s_gnss);
-    }
-    carplay_gnss_config_t gnss;
-    if (!requested || now < s_gnss_next_ms || !carplay_gnss_get_config(&gnss) || !gnss.enabled)
-        return;
-
-    s_gnss_next_ms = now + 1000U;
-    if (s_gnss_revision != gnss.revision)
-    {
-        s_gnss_revision = gnss.revision;
-        s_gnss_start_ms = now;
-    }
-    carplay_gnss_fix_t fix = carplay_gnss_sample(&gnss, now - s_gnss_start_ms);
-    s_gnss.motion = fix.motion;
-    if (requested & RTCP_LOCATION_PASCD)
-    {
-        uint32_t speed = fix.motion == CARPLAY_GNSS_MOVING ? (gnss.speed_kmh * 2500U + 4U) / 9U : 0U;
-        rtcp_vehicle_gear_t gear = fix.motion == CARPLAY_GNSS_MOVING ? RTCP_GEAR_DRIVE : RTCP_GEAR_PARK;
-        if (iap2_session_send_vehicle_speed(s_tunnel.session, now, gear, speed, now))
-            ++s_gnss.pascd_queued;
-        else
-            ++s_gnss.failed;
-    }
-    time_t seconds = time(NULL);
-    s_gnss.fixture_clock = seconds < (time_t)1577836800;
-    if (s_gnss.fixture_clock)
-        seconds = (time_t)(1767225600U + now / 1000U % 86400U);
-    struct tm utc;
-    if (!gmtime_r(&seconds, &utc))
-    {
-        carplay_gnss_publish_status(&s_gnss);
-        return;
-    }
-    char sentence[RTCP_LOCATION_NMEA_MAX + 1U];
-    const unsigned kinds[] = { RTCP_LOCATION_GGA, RTCP_LOCATION_RMC };
-    unsigned *queued[] = { &s_gnss.gga_queued, &s_gnss.rmc_queued };
-    for (size_t index = 0; index < sizeof(kinds) / sizeof(kinds[0]); ++index)
-    {
-        if (!(requested & kinds[index]))
-            continue;
-        size_t length = carplay_gnss_sentence(&fix, kinds[index], &utc, sentence);
-        if (length && iap2_session_send_location(s_tunnel.session, sentence, length, now))
-            ++*queued[index];
-        else
-            ++s_gnss.failed;
-    }
-    carplay_gnss_publish_status(&s_gnss);
-}
-
 bool carplay_iap2_tunnel_tick(void *context)
 {
     (void)context;
@@ -1155,7 +1097,7 @@ bool carplay_iap2_tunnel_tick(void *context)
     uint64_t now = rtcp_os_rtthread.now_ms();
     iap2_session_advance(s_tunnel.session, now);
     if (s_tunnel.error == RTCP_OK)
-        tunnel_send_gnss(now);
+        carplay_gnss_send(&sender, s_tunnel.session, now);
     if (!s_handoff_done && s_handoff_requested && s_tunnel.authenticated &&
         s_tunnel.identification_accepted && s_tunnel.error == RTCP_OK)
     {
@@ -1187,8 +1129,8 @@ void carplay_iap2_tunnel_stop(void *context)
         IAP2_LOG("Wi-Fi tunnel iAP2 stopped");
     }
     link_reset_service(&s_tunnel);
-    s_gnss = (carplay_gnss_status_t){ 0 };
-    carplay_gnss_publish_status(&s_gnss);
+    sender.status = (carplay_gnss_status_t){ 0 };
+    carplay_gnss_publish_status(&sender.status);
     s_handoff_requested = s_handoff_done = false;
 }
 

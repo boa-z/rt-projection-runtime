@@ -383,6 +383,7 @@ static int run(demo_options_t *options)
     }
 #ifdef CARPLAY_BLUEZ
     bool wireless_ready = false;
+    const bool managed_ap = options->wireless && getenv("CARPLAY_MANAGED_AP") != NULL;
     uint64_t wireless_retry = 0;
 #endif
 #ifdef CARPLAY_USB
@@ -435,12 +436,17 @@ static int run(demo_options_t *options)
             address_rescan = now + (route_watch >= 0 ? 5000 : 500);
         }
         bool lan_ready = lan.address[0] != 0;
+#ifdef CARPLAY_BLUEZ
+        /* Never advertise the managed receiver on a maintenance LAN. */
+        if (managed_ap && lan_ready)
+            lan_ready = !strcmp(lan.address, "192.168.74.1") && access("/run/carplay/ap-ready", F_OK) == 0;
+#endif
 #ifdef CARPLAY_USB
         lan_ready = lan_ready && now >= wired_layout_retry_until;
 #endif
         projection_transport owner = PROJECTION_IDLE;
         if (receiver && (previous.transport_connected || previous.session_established) &&
-            same_endpoint(&active, active.generation ? &usb : &lan))
+            (active.generation || lan_ready) && same_endpoint(&active, active.generation ? &usb : &lan))
             owner = active.generation ? PROJECTION_USB : PROJECTION_WIRELESS;
         projection_transport selected = projection_select(owner, usb.address[0] != 0, lan_ready, false);
         demo_endpoint_t endpoint = { 0 };

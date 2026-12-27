@@ -1,5 +1,7 @@
 #define _DEFAULT_SOURCE
 #include "carplay_linux.h"
+#include "gnss_sender.h"
+#include "pairing_files.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -50,6 +52,7 @@ typedef enum
 {
     RADIO_IDLE,
     RADIO_POWER,
+    RADIO_ALIAS,
     RADIO_AGENT,
     RADIO_DEFAULT_AGENT,
     RADIO_PROFILE,
@@ -78,10 +81,11 @@ static struct
     const char *attempt_stage;
     iap2_session_t *link, *tunnel;
     demo_gnss_stream_t gnss;
+    carplay_gnss_sender_t simulation;
     rtcp_receiver_t *receiver;
     const demo_options_t *options;
     const demo_identity_t *identity;
-    char adapter_path[64];
+    char adapter_path[64], alias[33];
     char peer_path[128];
     char address[64], ssid[33], password[64];
     uint8_t channel;
@@ -286,6 +290,7 @@ static void bluetooth_reply(GObject *object, GAsyncResult *result, gpointer cont
     if (!succeeded)
     {
         static const char * const phase[] = {
+            [RADIO_ALIAS] = "set Bluetooth name",
             [RADIO_POWER] = "power adapter",
             [RADIO_AGENT] = "register agent",
             [RADIO_DEFAULT_AGENT] = "select default agent",
@@ -298,6 +303,12 @@ static void bluetooth_reply(GObject *object, GAsyncResult *result, gpointer cont
         g_autofree gchar *remote = error ? g_dbus_error_get_remote_error(error) : NULL;
         fprintf(stderr, "carplay: BlueZ failed to %s (%s, code=%d)\n", phase[radio.step],
                 remote ? remote : "local D-Bus error", error ? error->code : 0);
+        if (radio.step == RADIO_ALIAS)
+        {
+            radio.step = RADIO_AGENT;
+            bluetooth_advance();
+            return;
+        }
         if (radio.step >= RADIO_PAIRABLE_TIMEOUT)
             radio.step = RADIO_READY;
         else
@@ -337,6 +348,16 @@ static void bluetooth_advance(void)
     GVariant *value;
     switch (radio.step)
     {
+    case RADIO_ALIAS:
+        if (!radio.alias[0])
+        {
+            radio.step = RADIO_AGENT;
+            bluetooth_advance();
+            return;
+        }
+        property = "Alias";
+        value = g_variant_new_string(radio.alias);
+        break;
     case RADIO_POWER:
         property = "Powered";
         value = g_variant_new_boolean(true);
@@ -496,8 +517,10 @@ static void link_event(iap2_session_event_t event, void *context)
 
 static iap2_session_t *new_link(bool tunnel)
 {
+    carplay_gnss_config_t location;
+    bool simulate = tunnel && !demo_gnss_available() && carplay_gnss_get_config(&location) && location.enabled;
     iap2_session_config_t config = {
-        .identity = { .name = "Luban CarPlay", .model_identifier = "D213", .manufacturer = "ArtInChip", .serial_number = radio.identity->device_id, .firmware_version = "0.1", .hardware_version = "DEMO128", .language = "en", .wifi_ssid = radio.ssid, .provide_location = tunnel && demo_gnss_available() },
+        .identity = { .name = "Luban CarPlay", .model_identifier = "D213", .manufacturer = "ArtInChip", .serial_number = radio.identity->device_id, .firmware_version = "0.1", .hardware_version = "DEMO128", .language = "en", .wifi_ssid = radio.ssid, .provide_location = simulate || (tunnel && demo_gnss_available()), .provide_vehicle_speed = simulate },
         .mfi_provider = demo_mfi_provider(radio.options->mfi),
         .tx = tunnel ? send_tunnel : send_rfcomm,
         .get_wifi = get_wifi,
@@ -507,7 +530,11 @@ static iap2_session_t *new_link(bool tunnel)
         .airplay_tunnel = tunnel,
         .wireless_invite_delay_ms = tunnel ? 0 : 1500,
         .on_now_playing_details = tunnel ? demo_track_update : NULL,
+        .on_device_time = tunnel ? demo_device_time : NULL,
+        .notify_device_time_invalidation = true,
         .on_phone_status = tunnel ? demo_phone_update : NULL,
+        .on_route_maneuver = tunnel ? demo_maneuver : NULL,
+        .on_lane_guidance = tunnel ? demo_lanes : NULL,
         .on_route_details = tunnel ? demo_route_update : NULL,
     };
     iap2_session_t *session = iap2_session_create(&config);
@@ -516,7 +543,11 @@ static iap2_session_t *new_link(bool tunnel)
         uint64_t now = rtcp_os_linux.now_ms();
         iap2_session_link_up(session, now);
         if (tunnel)
+        {
+            radio.simulation.status = (carplay_gnss_status_t){ .tunnel = true, .advertised = simulate };
+            carplay_gnss_publish_status(&radio.simulation.status);
             iap2_session_notify_airplay_event(session, true, now);
+        }
     }
     return session;
 }
@@ -532,6 +563,8 @@ static void tunnel_stop(void *context)
     }
     radio.tunnel_failed = false;
     radio.gnss = (demo_gnss_stream_t){ 0 };
+    radio.simulation = (carplay_gnss_sender_t){ 0 };
+    carplay_gnss_publish_status(&radio.simulation.status);
 }
 
 static bool tunnel_bytes(const uint8_t *bytes, size_t length, void *context)
@@ -552,7 +585,10 @@ static bool tunnel_tick(void *context)
     {
         uint64_t now = rtcp_os_linux.now_ms();
         iap2_session_advance(radio.tunnel, now);
-        demo_gnss_tick(&radio.gnss, radio.tunnel, now);
+        if (radio.simulation.status.advertised)
+            carplay_gnss_send(&radio.simulation, radio.tunnel, now);
+        else
+            demo_gnss_tick(&radio.gnss, radio.tunnel, now);
     }
     return !radio.tunnel_failed;
 }
@@ -701,6 +737,14 @@ int demo_wireless_configure(const demo_options_t *options, const demo_identity_t
         snprintf(radio.adapter_path, sizeof(radio.adapter_path), "/org/bluez/%s", options->adapter) >=
             (int)sizeof(radio.adapter_path))
         return RTCP_EINVAL;
+    char path[256];
+    size_t length = 0;
+    if (snprintf(path, sizeof(path), "%s/bluetooth-name", options->directory) < (int)sizeof(path) &&
+        carplay_file_load(path, (uint8_t *)radio.alias, sizeof(radio.alias) - 1, &length) == RTCP_OK &&
+        g_utf8_validate(radio.alias, length, NULL))
+        radio.alias[length] = 0;
+    else
+        radio.alias[0] = 0;
     FILE *configuration = fopen(options->ap_config, "r");
     if (!configuration)
         return RTCP_EIO;

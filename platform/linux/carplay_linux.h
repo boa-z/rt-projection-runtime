@@ -44,8 +44,13 @@ int demo_identity_open(demo_identity_t *identity, const char *directory,
 int demo_mfi_open(const demo_options_t *options, demo_mfi_t **out);
 const rtcp_mfi_provider_t *demo_mfi_provider(const demo_mfi_t *mfi);
 void demo_mfi_close(demo_mfi_t *mfi);
+void demo_device_time(const rtcp_device_time_t *update, void *context);
+void demo_details(char *reply, size_t capacity, uint64_t session);
+bool demo_send_cover(int fd, uint32_t revision);
 void demo_track_update(const rtcp_now_playing_details_t *update, void *context);
 void demo_phone_update(const rtcp_phone_status_t *update, void *context);
+void demo_maneuver(const rtcp_route_maneuver_t *update, void *context);
+void demo_lanes(const rtcp_lane_guidance_t *update, void *context);
 void demo_route_update(const rtcp_route_details_t *update, void *context);
 void demo_phone_snapshot(carplay_phone_track_t *track, demo_phone_status_t *phone, demo_route_t *route);
 bool demo_gnss_open(const char *device);

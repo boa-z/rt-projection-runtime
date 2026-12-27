@@ -241,6 +241,71 @@ int cp_client_send(cp_client *client, const cp_request *request)
     return command(client, message);
 }
 
+int cp_client_details(cp_client *client, cp_details *details)
+{
+    if (!client || !details || !client->owner)
+        return CP_ESTATE;
+    if (!(client->capabilities & CP_CAP_DETAILS))
+        return CP_ENOTSUP;
+    char reply[DEMO_CONTROL_MAX];
+    int result = exchange(client, "DETAILS", reply);
+    if (result != CP_OK)
+        return result;
+    cp_details value = { 0 };
+    int end = 0;
+    if (sscanf(reply, "DETAILS 1 %" SCNu64 " %" SCNd64 " %d %u %u %u %u %u %u %u %u %u %u %u %u %u %u %d %d %d %d%n",
+               &value.session, &value.utc, &value.offset_minutes, &value.has_zone, &value.has_playing,
+               &value.has_duration, &value.has_elapsed, &value.duration_ms, &value.elapsed_ms, &value.artwork_revision,
+               &value.mode, &value.speed, &value.advertised, &value.requested, &value.motion, &value.sent, &value.failed,
+               &value.latitude, &value.longitude, &value.end_latitude, &value.end_longitude, &end) != 21 ||
+        reply[end] != '\n')
+        return CP_EIO;
+    char *cursor = reply + end + 1;
+    char *fields[] = { value.album, value.remaining, value.maneuvers[0], value.maneuvers[1], value.maneuvers[2], value.lanes };
+    const size_t limits[] = { sizeof(value.album), sizeof(value.remaining), sizeof(value.maneuvers[0]),
+                              sizeof(value.maneuvers[1]), sizeof(value.maneuvers[2]), sizeof(value.lanes) };
+    for (unsigned i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i)
+    {
+        char *line = strsep(&cursor, "\n");
+        if (!line || strlen(line) >= limits[i])
+            return CP_EIO;
+        strcpy(fields[i], line);
+    }
+    *details = value;
+    return CP_OK;
+}
+
+int cp_client_simulate(cp_client *client, const cp_details *details)
+{
+    if (!client || !client->owner || !details)
+        return CP_ESTATE;
+    if (!(client->capabilities & CP_CAP_SIMULATION))
+        return CP_ENOTSUP;
+    char request[128];
+    snprintf(request, sizeof(request), "SIMULATE %u %lld %lld %lld %lld %u", details->mode,
+             details->latitude + 90000000LL, details->longitude + 180000000LL,
+             details->end_latitude + 90000000LL, details->end_longitude + 180000000LL, details->speed);
+    return command(client, request);
+}
+
+int cp_client_cover(cp_client *client, uint32_t revision, uint8_t data[CP_COVER_MAX])
+{
+    if (!client || !client->owner || client->watching || !revision || !data)
+        return CP_ESTATE;
+    char request[32];
+    int size = snprintf(request, sizeof(request), "COVER %" PRIu32, revision);
+    if (send(client->control, request, size, MSG_NOSIGNAL) != size)
+        return disconnect_client(client, CP_EIO);
+    struct pollfd descriptor = { .fd = client->control, .events = POLLIN };
+    int ready = poll(&descriptor, 1, 250);
+    if (ready <= 0)
+        return disconnect_client(client, ready ? CP_EIO : CP_ETIMEDOUT);
+    ssize_t length = recv(client->control, data, CP_COVER_MAX, MSG_TRUNC);
+    if (length <= 0 || length > CP_COVER_MAX)
+        return disconnect_client(client, CP_EIO);
+    return length == 6 && !memcmp(data, "ERR -6", 6) ? CP_ENOENT : (int)length;
+}
+
 int cp_client_pairings(cp_client *client, bool refresh, char rows[CP_PAIRINGS_SIZE])
 {
     if (!client || !client->owner || !rows)

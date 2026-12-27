@@ -72,6 +72,8 @@ enum
     CP_CAP_STREAM_GUARD = 1 << 7, /**< Commands checked against session and stream. */
     CP_CAP_KEY = 1 << 9,          /**< Physical phone controls. */
     CP_CAP_PAIRINGS = 1 << 10,    /**< Manage stored pairings. */
+    CP_CAP_DETAILS = 1 << 11,     /**< Media, phone clock and location status. */
+    CP_CAP_SIMULATION = 1 << 12,  /**< Wireless GNSS test source. */
     CP_CAP_RELEASE = 1 << 8,      /**< Explicit release of held touch contacts. */
 };
 
@@ -99,6 +101,29 @@ typedef struct
     char destination[129]; /**< Route destination. */
     char distance[65];     /**< Formatted route distance. */
 } cp_state;
+
+/** Optional HMI details. UTC seconds are zero until received from the phone.
+ * Coordinates are signed millionths of a degree. Mode 0 off, 1 fixed, 2 route. */
+typedef struct
+{
+    uint64_t session;
+    int64_t utc;
+    int offset_minutes;
+    unsigned has_zone, has_playing, has_duration, has_elapsed;
+    unsigned duration_ms, elapsed_ms, artwork_revision;
+    unsigned mode, speed, advertised, requested, motion, sent, failed;
+    int latitude, longitude, end_latitude, end_longitude;
+    char album[129], remaining[65], maneuvers[3][200];
+    /** One L/U/R per lane. Uppercase marks a recommended direction. */
+    char lanes[9];
+} cp_details;
+#define CP_COVER_MAX (192U * 1024U)
+/** Query the exclusive HMI's extended snapshot. */
+int cp_client_details(cp_client *client, cp_details *details);
+/** Returns the byte count or a negative CP error. */
+int cp_client_cover(cp_client *client, uint32_t revision, uint8_t data[CP_COVER_MAX]);
+/** Configure the optional wireless simulation using the location fields. */
+int cp_client_simulate(cp_client *client, const cp_details *details);
 
 /** Decoded CPV1 header. Check both generations before submitting a frame. */
 typedef struct

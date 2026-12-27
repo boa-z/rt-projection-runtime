@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "service_ipc.h"
 #include "carplay_button_actions.h"
+#include "gnss_demo.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -218,9 +219,11 @@ bool demo_ipc_host_ui(void *context)
 
 static unsigned capabilities(const demo_options_t *options)
 {
-    unsigned mask = CP_CAP_WATCH | CP_CAP_HMI | CP_CAP_VIDEO | CP_CAP_INPUT | CP_CAP_STREAM_GUARD | CP_CAP_RELEASE | CP_CAP_KEY | CP_CAP_PAIRINGS;
+    unsigned mask = CP_CAP_WATCH | CP_CAP_HMI | CP_CAP_VIDEO | CP_CAP_INPUT | CP_CAP_STREAM_GUARD | CP_CAP_RELEASE | CP_CAP_KEY | CP_CAP_PAIRINGS | CP_CAP_DETAILS;
     (void)options;
 #ifdef CARPLAY_BLUEZ
+    if (options->wireless && !options->gnss)
+        mask |= CP_CAP_SIMULATION;
     if (options->wireless)
         mask |= CP_CAP_PAIR;
 #endif
@@ -313,6 +316,16 @@ static int execute(demo_service_ipc_t *ipc, demo_options_t *options, int fd, cha
     }
     if (ipc->ui != fd)
         return RTCP_ESTATE;
+    if (!strcmp(verb, "SIMULATE") && count == 6)
+    {
+        if (!(capabilities(options) & CP_CAP_SIMULATION))
+            return RTCP_ENOTSUP;
+        if (args[0] > 2 || args[1] > 180000000 || args[2] > 360000000 || args[3] > 180000000 ||
+            args[4] > 360000000 || args[5] > CARPLAY_GNSS_MAX_SPEED_KMH)
+            return RTCP_EINVAL;
+        carplay_gnss_config_t config = { .enabled = args[0] != 0, .moving = args[0] == 2, .latitude = (int)args[1] - 90000000, .longitude = (int)args[2] - 180000000, .end_latitude = (int)args[3] - 90000000, .end_longitude = (int)args[4] - 180000000, .speed_kmh = (unsigned)args[5] };
+        return carplay_gnss_set_config(&config) ? RTCP_OK : RTCP_EINVAL;
+    }
     if (!strcmp(verb, "FORGET") && count == 1)
     {
         if (ipc->status.flags & (CP_SESSION | CP_TRANSPORT) || ipc->status.passkey >= 0)
@@ -427,6 +440,22 @@ static void control_step(demo_service_ipc_t *ipc, demo_options_t *options, demo_
     {
         message[size] = '\0';
         char reply[DEMO_CONTROL_MAX];
+        if (client->fd == ipc->ui && !strcmp(message, "DETAILS"))
+        {
+            demo_details(reply, sizeof(reply), ipc->status.session);
+            if (!send_control(client->fd, reply))
+                drop_client(ipc, client);
+            return;
+        }
+        if (client->fd == ipc->ui && !strncmp(message, "COVER ", 6))
+        {
+            uint64_t revision;
+            if ((!demo_parse_number(message + 6, &revision) || revision > UINT32_MAX ||
+                 !demo_send_cover(client->fd, (uint32_t)revision)) &&
+                !send_control(client->fd, "ERR -6"))
+                drop_client(ipc, client);
+            return;
+        }
         if (client->fd == ipc->ui && (!strcmp(message, "PAIRINGS") || !strcmp(message, "PAIRINGS?")))
         {
             int status = demo_pairings(options, !strcmp(message, "PAIRINGS"), reply, sizeof(reply));
