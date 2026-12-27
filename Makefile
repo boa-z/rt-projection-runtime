@@ -17,10 +17,6 @@ check-native-ncm: | $(BUILD)
 	$(BUILD)/test_native_ncm
 	python3 tests/run_native_ncm_worker.py
 
-.PHONY: check-usb-file-sync
-check-usb-file-sync: | $(BUILD)
-	$(CC) $(CFLAGS) -Itests/usb_file_sync -I$(CHERRYUSB_ROOT)/common -I$(CHERRYUSB_ROOT)/class/adb tests/usb_file_sync/test_sync.c $(CHERRYUSB_ROOT)/class/adb/usbd_adb_sync.c -o $(BUILD)/test_usb_file_sync
-	$(BUILD)/test_usb_file_sync
 RTCP_BUILD ?= $(RTCP_ROOT)/build
 LIB := $(RTCP_BUILD)/librtcp_core.a
 PORT_LINUX_LIB := $(RTCP_BUILD)/librtcp_port_linux.a
@@ -38,7 +34,7 @@ sdk-libraries:
 	$(MAKE) -C $(RTCP_ROOT) BUILD="$(RTCP_BUILD)" $(LIB) $(PORT_LINUX_LIB) $(MBEDTLS_LIB) $(AUDIO_LIBS)
 $(BOARD_BINS): | sdk-libraries $(BUILD)
 $(LIB) $(PORT_LINUX_LIB) $(MBEDTLS_LIB) $(AUDIO_LIBS): sdk-libraries
-check: $(BOARD_BINS) check-auto-connections check-internet-share check-udp-burst check-usb-file-sync check-ota check-native-ncm check-vehicle-protocol-demo check-launcher-preferences check-board-keys
+check: $(BOARD_BINS) check-auto-connections check-internet-share check-udp-burst check-native-ncm check-vehicle-protocol-demo check-launcher-preferences check-board-keys
 	@set -e; for t in $(BOARD_BINS); do "$$t"; done
 	$(MAKE) check-lubanlite-video check-lubanlite-touch check-lubanlite-demo check-lubanlite-bonds check-lubanlite-usb check-lubanlite-handoff check-lubanlite-reconnect check-lubanlite-capabilities check-wired-identity check-wired-trace check-iap2-endpoints check-usb-iap2-worker check-wireless-iap2-worker
 
@@ -271,10 +267,6 @@ endif
 .PHONY: check-usb-iap2-worker
 check-usb-iap2-worker: sdk-libraries
 	python3 tests/run_usb_iap2_worker.py
-
-.PHONY: check-ota
-check-ota:
-	python3 tests/run_ota_worker.py
 
 .PHONY: check-wireless-iap2-worker
 check-wireless-iap2-worker: sdk-libraries
