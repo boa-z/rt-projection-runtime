@@ -216,14 +216,15 @@ int cp_client_send(cp_client *client, const cp_request *request)
         [CP_PAIR] = { "PAIR", 0 },
         [CP_CONFIRM] = { "CONFIRM", 1 },
         [CP_VOLUME] = { "VOLUME", 1 },
+        [CP_KEY] = { "KEY", 1 },
         [CP_MUTE] = { "MUTE", 1 },
     };
     cp_command code = request->command;
-    if (code < CP_DISPLAY || code > CP_MUTE)
+    if (code < CP_DISPLAY || code > CP_KEY)
         return CP_EINVAL;
     char message[160];
     int used = snprintf(message, sizeof(message), "%s", commands[code].verb);
-    if (code >= CP_PROJECTION && code <= CP_KEYFRAME)
+    if ((code >= CP_PROJECTION && code <= CP_KEYFRAME) || code == CP_KEY)
     {
         if (request->session != client->state.session || request->stream != client->state.stream)
             return CP_ESTATE;
@@ -237,6 +238,35 @@ int cp_client_send(cp_client *client, const cp_request *request)
     }
     for (unsigned index = 0; index < commands[code].count; ++index)
         used += snprintf(message + used, sizeof(message) - used, " %" PRIu32, request->args[index]);
+    return command(client, message);
+}
+
+int cp_client_pairings(cp_client *client, bool refresh, char rows[CP_PAIRINGS_SIZE])
+{
+    if (!client || !client->owner || !rows)
+        return CP_ESTATE;
+    rows[0] = 0;
+    if (!(client->capabilities & CP_CAP_PAIRINGS))
+        return CP_ENOTSUP;
+    char reply[DEMO_CONTROL_MAX];
+    int result = exchange(client, refresh ? "PAIRINGS" : "PAIRINGS?", reply);
+    if (result != CP_OK)
+        return result;
+    if (!strcmp(reply, "BUSY"))
+        return 1;
+    if (strncmp(reply, "LIST ", 5) && strncmp(reply, "MORE ", 5))
+        return CP_EIO;
+    _Static_assert(CP_PAIRINGS_SIZE >= DEMO_CONTROL_MAX, "pairing snapshot capacity");
+    strcpy(rows, reply + 5);
+    return reply[0] == 'M' ? CP_ENOMEM : CP_OK;
+}
+
+int cp_client_forget(cp_client *client, uint64_t token)
+{
+    if (!client || !client->owner || !(client->capabilities & CP_CAP_PAIRINGS))
+        return CP_ESTATE;
+    char message[32];
+    snprintf(message, sizeof(message), "FORGET %" PRIu64, token);
     return command(client, message);
 }
 

@@ -22,6 +22,10 @@ enum
     MIXER_CAPACITY = 4096,
     PERIOD_FRAMES = 480,
     PCM_SAMPLES = 11520,
+    MEDIA_PACKETS = 64,
+    BURST_PACKETS = 8,
+    BURST_RESERVE_US = 240000,
+    BURST_IDLE_US = 750000,
     REORDER_US = 20000,
     STARTUP_US = 60000,
     IDLE_US = 150000,
@@ -49,6 +53,8 @@ typedef struct
     rtcp_audio_jitter_t *queue;
     rtcp_audio_format_t format;
     uint64_t start, last;
+    uint32_t timestamp;
+    bool burst;
 } wireless_lane_t;
 
 static struct
@@ -132,25 +138,47 @@ static int push_media(unsigned slot, const uint8_t *bytes, size_t size, const rt
         reset_media(slot);
     if (!lane->queue)
     {
-        lane->queue = rtcp_audio_jitter_create(QUEUE_SIZE, REORDER_US);
+        lane->queue = rtcp_audio_jitter_create(MEDIA_PACKETS, REORDER_US);
         if (!lane->queue)
             return RTCP_ENOMEM;
         lane->format = *format;
     }
-    if (!lane->last || arrival > lane->last + IDLE_US)
+    /* ALSA and the mixer can already hold the tail of a batch even when
+     * the encoded queue is empty. A contiguous RTP clock still belongs to
+     * the same song. Unsigned subtraction handles the timestamp wrap. */
+    bool continuous = lane->burst && timestamp - lane->timestamp <= format->clock_rate / 10;
+    unsigned idle = continuous ? BURST_IDLE_US : IDLE_US;
+    if (!lane->last || arrival > lane->last + idle)
     {
         rtcp_audio_jitter_stats_t stats;
         rtcp_audio_jitter_stats(lane->queue, &stats);
         if (!stats.queued)
         {
             rtcp_audio_jitter_flush(lane->queue);
+            lane->burst = false;
             lane->start = arrival + STARTUP_US;
         }
     }
     if (lane->last && arrival > lane->last && arrival - lane->last > atomic_load(&player.gap_us))
         atomic_store(&player.gap_us, (unsigned)(arrival - lane->last));
+    int result = rtcp_audio_jitter_push(lane->queue, bytes, size, timestamp, arrival);
+    if (result != RTCP_OK)
+        return result;
     lane->last = arrival;
-    return rtcp_audio_jitter_push(lane->queue, bytes, size, timestamp, arrival);
+    lane->timestamp = timestamp;
+    /* Keep a reserve across bursts of AAC without delaying paced audio or short clips. */
+    if (!lane->burst && format->codec == RTCP_AUDIO_AAC_LC && arrival < lane->start)
+    {
+        rtcp_audio_jitter_stats_t stats;
+        rtcp_audio_jitter_stats(lane->queue, &stats);
+        if (stats.queued >= BURST_PACKETS)
+        {
+            lane->burst = true;
+            lane->start += BURST_RESERVE_US - STARTUP_US;
+            fprintf(stderr, "carplay: wireless AAC burst slot=%u reserve_ms=%u\n", slot, BURST_RESERVE_US / 1000);
+        }
+    }
+    return RTCP_OK;
 }
 
 static bool pop_media(audio_packet_t *packet)
@@ -186,7 +214,7 @@ static int push(uint16_t type, const uint8_t *bytes, size_t size, const rtcp_aud
         return RTCP_EINVAL;
     pthread_mutex_lock(&player.mutex);
     int result = RTCP_ENOMEM;
-    if (player.wireless && (slot == 2 || slot == 7))
+    if (player.wireless && (slot == 2 || slot == 7 || (slot == 0 && format->codec == RTCP_AUDIO_AAC_LC)))
         result = push_media(slot, bytes, size, format, timestamp, arrival);
     else if (player.count < QUEUE_SIZE)
     {

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "service_ipc.h"
+#include "carplay_button_actions.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -96,7 +97,7 @@ static void recover_video(demo_service_ipc_t *ipc, const char *reason)
 static void release_touch(demo_service_ipc_t *ipc)
 {
     if (ipc->touch >= 0 && ipc->receiver)
-        rtcp_receiver_send_touch(ipc->receiver, (const rtcp_touch_contact_t[RTCP_TOUCH_CONTACTS]){ 0 });
+        rtcp_receiver_send_touch(ipc->receiver, ipc->released);
     ipc->touch = -1;
 }
 
@@ -112,6 +113,7 @@ static void release_ui(demo_service_ipc_t *ipc)
     release_touch(ipc);
     drop_viewer(ipc, "hmi-released");
     ipc->ui = -1;
+    demo_pairings_reset();
 #ifdef CARPLAY_BLUEZ
     demo_wireless_set_pairing_client(false);
 #endif
@@ -216,7 +218,7 @@ bool demo_ipc_host_ui(void *context)
 
 static unsigned capabilities(const demo_options_t *options)
 {
-    unsigned mask = CP_CAP_WATCH | CP_CAP_HMI | CP_CAP_VIDEO | CP_CAP_INPUT | CP_CAP_STREAM_GUARD | CP_CAP_RELEASE;
+    unsigned mask = CP_CAP_WATCH | CP_CAP_HMI | CP_CAP_VIDEO | CP_CAP_INPUT | CP_CAP_STREAM_GUARD | CP_CAP_RELEASE | CP_CAP_KEY | CP_CAP_PAIRINGS;
     (void)options;
 #ifdef CARPLAY_BLUEZ
     if (options->wireless)
@@ -248,8 +250,33 @@ static int touch(demo_service_ipc_t *ipc, int fd, unsigned limit, const uint64_t
     }
     if (!rtcp_receiver_send_touch(ipc->receiver, contacts))
         return RTCP_EIO;
+    for (size_t index = 0; index < RTCP_TOUCH_CONTACTS; ++index)
+    {
+        ipc->released[index] = contacts[index];
+        ipc->released[index].down = false;
+    }
     ipc->touch = active ? fd : -1;
     return RTCP_OK;
+}
+
+static int send_key(rtcp_receiver_t *receiver, uint64_t action)
+{
+    if (action == CARPLAY_BUTTON_ACTION_SIRI)
+        return rtcp_receiver_request_siri(receiver) ? RTCP_OK : RTCP_ESTATE;
+    if (action == CARPLAY_BUTTON_ACTION_HOME || action == CARPLAY_BUTTON_ACTION_BACK)
+    {
+        rtcp_knob_report_t press = { .home = action == CARPLAY_BUTTON_ACTION_HOME,
+                                     .back = action == CARPLAY_BUTTON_ACTION_BACK };
+        return rtcp_receiver_send_knob(receiver, &press) && rtcp_receiver_send_knob(receiver, &(rtcp_knob_report_t){ 0 }) ? RTCP_OK : RTCP_ESTATE;
+    }
+    if (action > CARPLAY_BUTTON_ACTION_NEXT)
+        return RTCP_EINVAL;
+    rtcp_media_button_t button = RTCP_MEDIA_PLAY_PAUSE;
+    if (action == CARPLAY_BUTTON_ACTION_PREVIOUS)
+        button = RTCP_MEDIA_PREVIOUS;
+    if (action == CARPLAY_BUTTON_ACTION_NEXT)
+        button = RTCP_MEDIA_NEXT;
+    return rtcp_receiver_send_media_button(receiver, button) && rtcp_receiver_send_media_button(receiver, RTCP_MEDIA_RELEASE) ? RTCP_OK : RTCP_ESTATE;
 }
 
 static int execute(demo_service_ipc_t *ipc, demo_options_t *options, int fd, char *message)
@@ -286,6 +313,12 @@ static int execute(demo_service_ipc_t *ipc, demo_options_t *options, int fd, cha
     }
     if (ipc->ui != fd)
         return RTCP_ESTATE;
+    if (!strcmp(verb, "FORGET") && count == 1)
+    {
+        if (ipc->status.flags & (CP_SESSION | CP_TRANSPORT) || ipc->status.passkey >= 0)
+            return RTCP_ESTATE;
+        return demo_forget(options, args[0]);
+    }
     if (!strcmp(verb, "DISPLAY") && count == 4 && args[0] && args[1] && args[0] <= UINT16_MAX &&
         args[1] <= UINT16_MAX && (args[2] == 30 || args[2] == 60) && args[3] <= RTCP_TOUCH_CONTACTS)
     {
@@ -299,12 +332,12 @@ static int execute(demo_service_ipc_t *ipc, demo_options_t *options, int fd, cha
         return RTCP_OK;
     }
     if (!strcmp(verb, "TOUCH") || !strcmp(verb, "PROJECTION") || !strcmp(verb, "APPEARANCE") ||
-        !strcmp(verb, "KEYFRAME") || !strcmp(verb, "RELEASE"))
+        !strcmp(verb, "KEY") || !strcmp(verb, "KEYFRAME") || !strcmp(verb, "RELEASE"))
     {
         size_t expected = 2;
         if (!strcmp(verb, "TOUCH"))
             expected += 3 * RTCP_TOUCH_CONTACTS;
-        else if (!strcmp(verb, "PROJECTION"))
+        else if (!strcmp(verb, "PROJECTION") || !strcmp(verb, "KEY"))
             expected += 1;
         else if (!strcmp(verb, "APPEARANCE"))
             expected += 3;
@@ -321,6 +354,8 @@ static int execute(demo_service_ipc_t *ipc, demo_options_t *options, int fd, cha
             return RTCP_ESTATE;
         if (!strcmp(verb, "TOUCH"))
             return touch(ipc, fd, options->touch_limit, args + 2);
+        if (!strcmp(verb, "KEY"))
+            return send_key(ipc->receiver, args[2]);
         if (!strcmp(verb, "PROJECTION") && args[2] <= 1)
             return rtcp_receiver_set_projection_enabled(ipc->receiver, args[2] != 0);
         if (!strcmp(verb, "APPEARANCE") && args[2] <= RTCP_APPEARANCE_DARK && args[3] <= 1 && args[4] <= 1)
@@ -391,7 +426,16 @@ static void control_step(demo_service_ipc_t *ipc, demo_options_t *options, demo_
     if (size > 0 && size < (ssize_t)sizeof(message) && !memchr(message, '\0', (size_t)size))
     {
         message[size] = '\0';
-        char reply[32];
+        char reply[DEMO_CONTROL_MAX];
+        if (client->fd == ipc->ui && (!strcmp(message, "PAIRINGS") || !strcmp(message, "PAIRINGS?")))
+        {
+            int status = demo_pairings(options, !strcmp(message, "PAIRINGS"), reply, sizeof(reply));
+            if (status != RTCP_OK)
+                snprintf(reply, sizeof(reply), "ERR %d", status);
+            if (!send_control(client->fd, reply))
+                drop_client(ipc, client);
+            return;
+        }
         if (!strcmp(message, "STATUS") || !strcmp(message, "VERSION") || !strcmp(message, "CAPS"))
         {
             const char *response = ipc->snapshot;

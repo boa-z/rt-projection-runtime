@@ -32,6 +32,13 @@ typedef struct
     char sentence[RTCP_LOCATION_NMEA_MAX];
 } demo_gnss_stream_t;
 
+bool demo_wireless_records(const char *device, unsigned generation);
+void demo_bond_found(unsigned generation, const char *path, const char *address);
+void demo_bonds_done(unsigned generation, bool ok);
+int demo_wired_forget(int directory, const char *name);
+int demo_pairings(const demo_options_t *options, bool refresh, char *reply, size_t capacity);
+int demo_forget(const demo_options_t *options, uint64_t token);
+void demo_pairings_reset(void);
 int demo_identity_open(demo_identity_t *identity, const char *directory,
                        rtcp_pairing_provider_t *pairing);
 int demo_mfi_open(const demo_options_t *options, demo_mfi_t **out);

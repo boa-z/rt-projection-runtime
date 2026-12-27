@@ -118,7 +118,7 @@ add_library(carplay-platform ALIAS projection-platform)
 if(PROJECTION_CARPLAY)
     target_link_libraries(projection-linux-common PUBLIC rtcp_core rtcp_port_linux carplay-client)
     target_sources(projection-platform PRIVATE platform/linux/mfi.c platform/linux/gnss.c app/receiver_session.c
-        app/connection_retry.c app/phone_track.c platform/linux/session_metadata.c platform/linux/service_ipc.c)
+        app/connection_retry.c app/phone_track.c platform/linux/session_metadata.c platform/linux/pairings.c platform/linux/service_ipc.c)
     add_executable(carplayd platform/linux/main.c)
     target_compile_options(carplayd PRIVATE -Wall -Wextra -Werror)
     target_link_libraries(carplayd PRIVATE projection-platform)

@@ -722,6 +722,44 @@ int demo_wireless_configure(const demo_options_t *options, const demo_identity_t
     return radio.channel && radio.ssid[0] && radio.password[0] ? RTCP_OK : RTCP_EINVAL;
 }
 
+static void records_reply(GObject *object, GAsyncResult *result, gpointer data)
+{
+    unsigned generation = GPOINTER_TO_UINT(data);
+    g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(object), result, NULL);
+    if (reply && g_variant_n_children(reply))
+    {
+        g_autoptr(GVariant) objects = g_variant_get_child_value(reply, 0);
+        GVariantIter iter;
+        g_variant_iter_init(&iter, objects);
+        const char *path;
+        GVariant *interfaces;
+        while (g_variant_iter_next(&iter, "{&o@a{sa{sv}}}", &path, &interfaces))
+        {
+            g_autoptr(GVariant) props = g_variant_lookup_value(interfaces, "org.bluez.Device1", G_VARIANT_TYPE_VARDICT);
+            gboolean paired = FALSE;
+            const char *address;
+            if (props && adapter_peer(path) && g_variant_lookup(props, "Paired", "b", &paired) && paired &&
+                g_variant_lookup(props, "Address", "&s", &address))
+                demo_bond_found(generation, path, address);
+            g_variant_unref(interfaces);
+        }
+    }
+    demo_bonds_done(generation, reply != NULL);
+}
+
+bool demo_wireless_records(const char *device, unsigned generation)
+{
+    if (!radio.bus || !radio.bluez_owner || radio.owner_changed ||
+        (device && (!adapter_peer(device) || !strcmp(device, radio.peer_path))))
+        return false;
+    g_dbus_connection_call(radio.bus, radio.bluez_owner, device ? radio.adapter_path : "/",
+                           device ? "org.bluez.Adapter1" : "org.freedesktop.DBus.ObjectManager",
+                           device ? "RemoveDevice" : "GetManagedObjects", device ? g_variant_new("(o)", device) : NULL,
+                           G_VARIANT_TYPE(device ? "()" : "(a{oa{sa{sv}}})"), G_DBUS_CALL_FLAGS_NONE, 2000,
+                           NULL, records_reply, GUINT_TO_POINTER(generation));
+    return true;
+}
+
 static void bluetooth_stop(void)
 {
     ++radio.bus_generation;

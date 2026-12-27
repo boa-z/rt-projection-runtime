@@ -26,8 +26,13 @@ typedef enum
 
 typedef struct demo_mfi demo_mfi_t;
 
+#define DEMO_PAIR_ROWS 2048
+
 typedef struct
 {
+    void (*key)(unsigned action, void *context);
+    int (*pairings)(bool refresh, char *rows, void *context);
+    bool (*forget)(uint64_t token, void *context);
     void (*pair)(void *context);
     void (*confirm)(bool accept, void *context);
     void (*volume)(unsigned percent, void *context);

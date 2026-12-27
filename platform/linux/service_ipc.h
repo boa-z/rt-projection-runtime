@@ -89,6 +89,7 @@ typedef struct
 typedef struct
 {
     int control, video, viewer, ui, touch;
+    rtcp_touch_contact_t released[CP_TOUCH_CONTACTS];
     uint64_t published_session;
     uint32_t published_stream;
     demo_control_client_t clients[DEMO_SERVICE_CLIENTS];

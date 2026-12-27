@@ -56,10 +56,10 @@ with tempfile.TemporaryDirectory(prefix='carplay-ipc-') as directory:
             control_path = path / 'control.sock'
             with open_control(control_path, process) as observer:
                 assert request(observer, 'VERSION') == 'VERSION 2 STATE 1 CPV1'
-                assert request(observer, 'CAPS') == 'CAPS 2 399'
+                assert request(observer, 'CAPS') == 'CAPS 2 1935'
                 assert request(observer, 'DISPLAY 800 480 60 1') == 'ERR -7'
                 assert check_cli(path, 'version') == 'VERSION 2 STATE 1 CPV1'
-                assert check_cli(path, 'caps') == 'CAPS 2 399'
+                assert check_cli(path, 'caps') == 'CAPS 2 1935'
                 assert 'display=1024x600@30' in check_cli(path, 'status')
                 check_cli(path, 'release')
                 check_cli(path, 'volume', '101', expected=2)
@@ -72,6 +72,9 @@ with tempfile.TemporaryDirectory(prefix='carplay-ipc-') as directory:
                 snapshot = wait_for_state(observer, lambda snapshot: snapshot[0] & 1)
                 assert snapshot[7:10] == (1024, 600, 30)
                 assert request(observer, 'UI 1') == 'OK 0'
+                assert request(observer, 'PAIRINGS') == 'LIST '
+                assert request(observer, 'FORGET 0') == 'ERR -7'
+                assert request(observer, f'KEY {snapshot[3]} {snapshot[2] + 1} 0') == 'ERR -7'
                 check_cli(path, 'release', expected=1)
                 assert 'session=' in check_cli(path, 'status')
                 generation = f'{snapshot[3]} {snapshot[2]}'
@@ -85,7 +88,7 @@ with tempfile.TemporaryDirectory(prefix='carplay-ipc-') as directory:
                     assert request(client, 'UI 1').startswith('ERR ')
                     assert request(client, 'DISPLAY 800 480 60 1').startswith('ERR ')
                     assert request(client, 'STATUS').startswith('STATE 1 ')
-                    for verb in ('UI 0', 'PAIR', 'VOLUME 20', 'MUTE 0', f'RELEASE {generation}',
+                    for verb in ('UI 0', 'PAIRINGS', 'FORGET 1', f'KEY {generation} 3', 'PAIR', 'VOLUME 20', 'MUTE 0', f'RELEASE {generation}',
                                  f'PROJECTION {generation} 1', f'APPEARANCE {generation} 0 0 0',
                                  f'TOUCH {generation} 0 0 0 0 0 0', f'KEYFRAME {generation}'):
                         assert request(client, verb) == 'ERR -7', verb

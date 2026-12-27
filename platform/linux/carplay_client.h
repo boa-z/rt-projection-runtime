@@ -70,6 +70,8 @@ enum
     CP_CAP_VOLUME = 1 << 5,       /**< Local playback volume. */
     CP_CAP_MUTE = 1 << 6,         /**< Local microphone mute. */
     CP_CAP_STREAM_GUARD = 1 << 7, /**< Commands checked against session and stream. */
+    CP_CAP_KEY = 1 << 9,          /**< Physical phone controls. */
+    CP_CAP_PAIRINGS = 1 << 10,    /**< Manage stored pairings. */
     CP_CAP_RELEASE = 1 << 8,      /**< Explicit release of held touch contacts. */
 };
 
@@ -122,6 +124,7 @@ typedef enum
     CP_CONFIRM,     /**< Accept (1) or reject (0) the specified pairing ID. */
     CP_VOLUME,      /**< Playback percent (0..100). */
     CP_MUTE,        /**< Microphone muted (0 or 1). */
+    CP_KEY,         /**< Back, home, previous, play/pause, next or Siri (0..5). */
 } cp_command;
 
 /** Zero-initialize before filling the command and applicable identifiers. */
@@ -150,8 +153,15 @@ int cp_client_next(cp_client *client, cp_state *state, int timeout_ms);
 /** Acquire or relinquish the exclusive HMI. Returns CP_OK or a negative result. */
 int cp_client_claim(cp_client *client, bool claim);
 /** HMI only. Set session and stream from the triggering snapshot for CP_PROJECTION
- * through CP_KEYFRAME, and pairing for CP_CONFIRM. Returns CP_OK or a negative result. */
+ * through CP_KEYFRAME and CP_KEY, and pairing for CP_CONFIRM. Returns CP_OK or a negative result. */
 int cp_client_send(cp_client *client, const cp_request *request);
+/** HMI only. Start a snapshot with refresh=true. Poll with false while the
+ * result is 1. On success each line is a decimal token, space and label.
+ * A partial snapshot returns CP_ENOMEM with the available rows. */
+#define CP_PAIRINGS_SIZE 2048
+int cp_client_pairings(cp_client *client, bool refresh, char rows[CP_PAIRINGS_SIZE]);
+/** Forget a snapshot token while disconnected. Poll pairings for completion. */
+int cp_client_forget(cp_client *client, uint64_t token);
 /** Nonblocking HMI video after status. Returns 1 for a complete packet, 0 for
  * partial data or while waiting for configuration/IDR, or a negative error.
  * Payload is borrowed until the next video call, reset or close. On socket loss

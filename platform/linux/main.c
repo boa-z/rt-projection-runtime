@@ -315,6 +315,8 @@ static int run(demo_options_t *options)
         .device_id = identity.device_id,
         .name = demo_name,
         .model = "ArtInChip",
+        .hid_knob = true,
+        .hid_media = true,
         .width_pixels = options->width,
         .height_pixels = options->height,
         .max_fps = options->fps,
@@ -388,9 +390,16 @@ static int run(demo_options_t *options)
     uint64_t wired_retry = 0;
     uint64_t wired_layout_retry_until = 0;
 #endif
+    uint64_t last_loop = 0, next_warning = 0;
     while (!demo_stop)
     {
         uint64_t now = rtcp_os_linux.now_ms();
+        if (last_loop && now - last_loop >= 80 && now >= next_warning && previous.session_established)
+        {
+            fprintf(stderr, "carplay: receiver loop gap_ms=%llu\n", (unsigned long long)(now - last_loop));
+            next_warning = now + 5000;
+        }
+        last_loop = now;
         demo_endpoint_t usb = { 0 };
 #ifdef CARPLAY_USB
         if (options->wired && !wired_ready && now >= wired_retry)

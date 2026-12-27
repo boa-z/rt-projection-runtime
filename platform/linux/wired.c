@@ -233,7 +233,18 @@ static bool pair_path(wired_phone_t *phone, uint8_t serial_index, char output[25
     return count > 0 && count < 256;
 }
 
-static int pair(wired_phone_t *phone, uint8_t serial_index)
+static pthread_mutex_t pair_lock = PTHREAD_MUTEX_INITIALIZER;
+
+int demo_wired_forget(int directory, const char *name)
+{
+    if (pthread_mutex_trylock(&pair_lock))
+        return RTCP_ESTATE;
+    int result = unlinkat(directory, name, 0);
+    pthread_mutex_unlock(&pair_lock);
+    return result == 0 ? RTCP_OK : RTCP_EIO;
+}
+
+static int pair_locked(wired_phone_t *phone, uint8_t serial_index)
 {
     rtcp_usbmux_transport_t transport = { bulk_send, bulk_receive, phone };
     rtcp_usbmux_init(&phone->mux, &transport);
@@ -597,7 +608,14 @@ static void *work(void *context)
                 continue;
             demo_boot_mark("usb-phone");
             int interface;
-            if (configure(phone, device, &interface) && pair(phone, descriptor.iSerialNumber) == RTCP_OK)
+            bool paired = false;
+            if (configure(phone, device, &interface))
+            {
+                pthread_mutex_lock(&pair_lock);
+                paired = pair_locked(phone, descriptor.iSerialNumber) == RTCP_OK;
+                pthread_mutex_unlock(&pair_lock);
+            }
+            if (paired)
                 serve(phone, interface);
             pthread_mutex_lock(&endpoint_lock);
             endpoint = (demo_endpoint_t){ 0 };
