@@ -70,7 +70,7 @@ static struct
     wireless_lane_t media[RTCP_AUDIO_MAX_STREAMS];
     rtcp_audio_stats_t previous;
     bool wireless;
-    atomic_uint rejected, decode_errors, xruns, stale, gap_us, written;
+    atomic_uint rejected, decode_errors, xruns, stale, gap_us, written, write_gap_ms;
     atomic_int pcm_error;
     bool mute, duck, running;
     rtcp_audio_focus_t focus;
@@ -89,10 +89,10 @@ static struct
     bool running;
 } microphone = { .fd = -1 };
 
-static snd_pcm_t *open_pcm(const char *name, snd_pcm_stream_t direction, unsigned rate, unsigned channels)
+static snd_pcm_t *open_pcm(const char *name, snd_pcm_stream_t direction, unsigned rate, unsigned channels, unsigned latency_us)
 {
     int error = 0;
-    snd_pcm_t *device = projection_alsa_open(name, direction, rate, channels, &error);
+    snd_pcm_t *device = projection_alsa_open(name, direction, rate, channels, latency_us, &error);
     if (!device && direction == SND_PCM_STREAM_PLAYBACK)
         atomic_store(&player.pcm_error, error);
     return device;
@@ -333,6 +333,7 @@ void demo_audio_report(rtcp_receiver_t *receiver, const char *interface)
     unsigned stale = atomic_exchange(&player.stale, 0);
     unsigned gap = atomic_exchange(&player.gap_us, 0);
     unsigned written = atomic_exchange(&player.written, 0);
+    unsigned write_gap = atomic_exchange(&player.write_gap_ms, 0);
     int pcm_error = atomic_exchange(&player.pcm_error, 0);
     bool report = rejected || errors || xruns || stale || gap >= 40000 || pcm_error;
     rtcp_receiver_diagnostics_t diagnostics;
@@ -353,8 +354,8 @@ void demo_audio_report(rtcp_receiver_t *receiver, const char *interface)
                     audio->auth_failures, audio->replay_drops, audio->malformed, audio->sink_rejected, audio->poll_gap_max_us);
     }
     if (report)
-        fprintf(stderr, "carplay: audio if=%s queue_full=%u decode_errors=%u alsa_xruns=%u late_or_dup=%u gap_us=%u written=%u pcm_error=%d\n",
-                interface, rejected, errors, xruns, stale, gap, written, pcm_error);
+        fprintf(stderr, "carplay: audio if=%s queue_full=%u decode_errors=%u alsa_xruns=%u late_or_dup=%u gap_us=%u written=%u pcm_error=%d write_gap_ms=%u\n",
+                interface, rejected, errors, xruns, stale, gap, written, pcm_error, write_gap);
 }
 
 static void *play(void *context)
@@ -383,6 +384,7 @@ static void *play(void *context)
             have_packet = pop_media(&packet);
         unsigned generations[RTCP_AUDIO_MAX_STREAMS];
         memcpy(generations, player.generations, sizeof(generations));
+        bool burst = player.media[packet.slot].burst;
         unsigned gain = player.gain;
         bool muted = player.mute, ducked = player.duck;
         rtcp_audio_focus_t focus = player.focus;
@@ -432,7 +434,10 @@ static void *play(void *context)
         size_t buffered = rtcp_audio_mixer_buffered(player.mixer);
         bool idle = offset == frames && !buffered;
         if (player.device && idle && now - last_write >= PLAYBACK_IDLE_MS)
+        {
             close_playback();
+            last_write = 0;
+        }
         if (player.device && check_start && now - last_write >= SHORT_CLIP_MS)
         {
             check_start = false;
@@ -446,7 +451,11 @@ static void *play(void *context)
         if (!idle && !player.device && now >= retry_at)
         {
             check_start = false;
-            player.device = open_pcm(player.name, SND_PCM_STREAM_PLAYBACK, RTCP_AUDIO_MIX_RATE, 2);
+            /* Keep more of the existing AAC reserve in the hardware ring so
+             * a short CPU scheduling gap cannot starve the DAC. */
+            player.device = open_pcm(player.name, SND_PCM_STREAM_PLAYBACK, RTCP_AUDIO_MIX_RATE, 2, burst ? 80000 : 40000);
+            if (!player.device && burst)
+                player.device = open_pcm(player.name, SND_PCM_STREAM_PLAYBACK, RTCP_AUDIO_MIX_RATE, 2, 40000);
             if (!player.device)
                 retry_at = now + PLAYBACK_IDLE_MS;
         }
@@ -477,7 +486,10 @@ static void *play(void *context)
                 {
                     offset += (size_t)written;
                     atomic_fetch_add(&player.written, (unsigned)written);
-                    last_write = rtcp_os_linux.now_ms();
+                    uint64_t completed = rtcp_os_linux.now_ms();
+                    if (last_write && completed > last_write && completed - last_write > atomic_load(&player.write_gap_ms))
+                        atomic_store(&player.write_gap_ms, (unsigned)(completed - last_write));
+                    last_write = completed;
                     check_start = true;
                     continue;
                 }
@@ -564,7 +576,7 @@ static bool start_input(const rtcp_audio_input_config_t *config, void *context)
     size_t frames = airplay_audio_sender_frames(microphone.sender);
     if (frames && frames <= PCM_SAMPLES / channels)
         microphone.device = open_pcm(microphone.name, SND_PCM_STREAM_CAPTURE,
-                                     config->sender.format.sample_rate, channels);
+                                     config->sender.format.sample_rate, channels, 40000);
     if (microphone.device)
         microphone.fd = config->net->udp_open(config->peer.family, 0, false);
     atomic_store(&microphone.stopping, false);
@@ -605,7 +617,7 @@ void demo_audio_open(const demo_options_t *options, rtcp_media_backend_t *media,
     microphone.name = options->capture;
     if (!microphone.name)
         return;
-    snd_pcm_t *test = open_pcm(microphone.name, SND_PCM_STREAM_CAPTURE, 16000, 1);
+    snd_pcm_t *test = open_pcm(microphone.name, SND_PCM_STREAM_CAPTURE, 16000, 1, 40000);
     if (test)
     {
         snd_pcm_close(test);

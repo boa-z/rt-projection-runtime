@@ -78,6 +78,14 @@ static void run_client(const char *directory)
     assert(cp_client_claim(observer, true) == CP_ESTATE);
     assert(cp_client_follow(client, observer, &state) == 0);
     cp_details details;
+    int result = cp_client_poll_details(client, &details);
+    if (!result)
+    {
+        cp_client_wait(client, observer, 1000);
+        result = cp_client_poll_details(client, &details);
+    }
+    assert(result == 1);
+    assert(cp_client_poll_details(client, &details) >= 0);
     assert(cp_client_details(client, &details) == CP_OK);
     assert(details.session == 5 && details.has_elapsed && details.elapsed_ms == 1200);
     assert(!strcmp(details.album, "Side A") && !strcmp(details.remaining, "12 km"));
@@ -213,6 +221,49 @@ static void verify_partial_write(int viewer, demo_service_ipc_t *ipc, demo_optio
     free(large);
 }
 
+static uint32_t cover_revision(void)
+{
+    carplay_phone_track_t track;
+    demo_phone_status_t phone;
+    demo_route_t route;
+    demo_phone_snapshot(&track, &phone, &route);
+    return track.artwork_revision;
+}
+
+static void verify_cover_lifetime(void)
+{
+    rtcp_now_playing_details_t transfer = {
+        .has_artwork_transfer_id = true,
+        .artwork_transfer_id = 42,
+        .has_artwork = true,
+        .artwork = (const uint8_t *)"art",
+        .artwork_length = 3,
+    };
+    rtcp_now_playing_details_t title = { .item.title = "First" };
+    demo_iap2_track_update(&transfer, NULL);
+    uint32_t first = cover_revision();
+    assert(first);
+    demo_iap2_track_update(&title, NULL);
+    demo_iap2_track_update(&transfer, NULL);
+    assert(cover_revision() == first);
+    demo_track_update(&title, NULL);
+    demo_track_update(&(rtcp_now_playing_details_t){ .has_artwork = true }, NULL);
+    assert(cover_revision() == first);
+    demo_track_update(&(rtcp_now_playing_details_t){ .item.title = "Second" }, NULL);
+    assert(!cover_revision());
+    demo_track_update(&(rtcp_now_playing_details_t){ .invalidated = true }, NULL);
+    assert(cover_revision() == first);
+    transfer.artwork_transfer_id++;
+    transfer.artwork_length = 0;
+    demo_iap2_track_update(&transfer, NULL);
+    assert(!cover_revision());
+    transfer.artwork_length = 3;
+    demo_iap2_track_update(&transfer, NULL);
+    assert(cover_revision() && cover_revision() != first);
+    demo_track_reset();
+    assert(!cover_revision());
+}
+
 static void verify_wire(void)
 {
     char overflow[] = "STATE 1 4294967296 0 0 1 0 0 -1 800 480 30 0 0 0 0\n\n\n\n\n\n";
@@ -233,6 +284,7 @@ static void verify_wire(void)
 
 int main(void)
 {
+    verify_cover_lifetime();
     verify_wire();
     char directory[] = "/tmp/carplay-video-XXXXXX";
     assert(mkdtemp(directory));

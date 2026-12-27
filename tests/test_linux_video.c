@@ -151,7 +151,9 @@ static void test_recovery(void)
     unsigned generation = projection_video_generation();
     for (unsigned index = video.count; index < FRAME_COUNT; ++index)
         assert(projection_video_submit(false, predicted, sizeof(predicted), 5, 0) == PROJECTION_VIDEO_QUEUED);
+    assert(projection_video_full());
     assert(projection_video_submit(false, predicted, sizeof(predicted), 6, 0) == PROJECTION_VIDEO_OVERFLOW);
+    assert(!projection_video_full());
     check_recovery(generation);
     projection_video_resync(-1);
     assert(projection_video_visible() && !projection_video_needs_keyframe());

@@ -84,8 +84,11 @@ static int sign(void *context, const uint8_t *challenge, size_t length, uint8_t 
 {
     demo_mfi_t *mfi = context;
     pthread_mutex_lock(&mfi->bus_lock);
+    uint64_t started = rtcp_os_linux.now_ms();
     int result = rtcp_mfi2c_sign(&mfi->chip, challenge, length, signature, capacity, written);
     pthread_mutex_unlock(&mfi->bus_lock);
+    fprintf(stderr, "carplay: MFi hardware sign_ms=%llu rc=%d\n",
+            (unsigned long long)(rtcp_os_linux.now_ms() - started), result);
     return result;
 }
 

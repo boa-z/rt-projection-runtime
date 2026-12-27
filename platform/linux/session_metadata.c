@@ -89,8 +89,14 @@ void demo_lanes(const rtcp_lane_guidance_t *update, void *context)
 }
 static rtcp_device_time_t phone_time;
 static uint64_t received_ms;
-static uint8_t artwork[CP_COVER_MAX];
-static size_t artwork_size;
+typedef struct
+{
+    carplay_phone_track_t track;
+    uint8_t artwork[CP_COVER_MAX];
+    size_t size;
+} media_source_t;
+
+static media_source_t airplay, iap2;
 static uint32_t artwork_revision;
 
 void demo_device_time(const rtcp_device_time_t *update, void *context)
@@ -120,8 +126,9 @@ void demo_device_time(const rtcp_device_time_t *update, void *context)
 bool demo_send_cover(int fd, uint32_t revision)
 {
     pthread_mutex_lock(&metadata_lock);
-    size_t size = revision && revision == current_track.artwork_revision ? artwork_size : 0;
-    ssize_t written = size ? send(fd, artwork, size, MSG_NOSIGNAL | MSG_DONTWAIT) : -1;
+    const media_source_t *source = revision == airplay.track.artwork_revision ? &airplay : &iap2;
+    size_t size = revision && revision == current_track.artwork_revision && revision == source->track.artwork_revision ? source->size : 0;
+    ssize_t written = size ? send(fd, source->artwork, size, MSG_NOSIGNAL | MSG_DONTWAIT) : -1;
     pthread_mutex_unlock(&metadata_lock);
     return written > 0 && (size_t)written == size;
 }
@@ -162,24 +169,84 @@ void demo_details(char *reply, size_t capacity, uint64_t session)
              config.latitude, config.longitude, config.end_latitude, config.end_longitude, track.album, remaining, turns[0], turns[1], turns[2], lanes);
 }
 
+/* AirPlay and iAP2 invalidate independently. A transfer ID belongs to the
+ * iAP2 source even when a subsequent metadata delta omits that field. */
+static void merge_track(void)
+{
+    current_track = airplay.track;
+    const carplay_phone_track_t *other = &iap2.track;
+    if (!current_track.title[0] && other->title[0])
+    {
+        current_track = *other;
+        return;
+    }
+    if (strcmp(current_track.title, other->title) ||
+        (current_track.artist[0] && other->artist[0] && strcmp(current_track.artist, other->artist)))
+        return;
+    if (!current_track.artwork_revision)
+        current_track.artwork_revision = other->artwork_revision;
+    if (!current_track.artist[0])
+        strcpy(current_track.artist, other->artist);
+    if (!current_track.album[0])
+        strcpy(current_track.album, other->album);
+    if (!current_track.has_playing && other->has_playing)
+    {
+        current_track.has_playing = true;
+        current_track.playing = other->playing;
+    }
+    if (!current_track.has_duration && other->has_duration)
+    {
+        current_track.has_duration = true;
+        current_track.duration_ms = other->duration_ms;
+    }
+    if (!current_track.has_elapsed && other->has_elapsed)
+    {
+        current_track.has_elapsed = true;
+        current_track.elapsed_ms = other->elapsed_ms;
+    }
+}
+
+static void update_track(media_source_t *source, const rtcp_now_playing_details_t *update)
+{
+    pthread_mutex_lock(&metadata_lock);
+    carplay_phone_track_update(&source->track, update, source == &iap2);
+    if (update->has_artwork && !update->invalidated)
+    {
+        size_t size = update->artwork_length;
+        if (!size)
+            source->track.artwork_revision = 0;
+        else if (update->artwork && size <= sizeof(source->artwork) &&
+                 (!source->track.artwork_revision || source->size != size || memcmp(source->artwork, update->artwork, size)))
+        {
+            memcpy(source->artwork, update->artwork, size);
+            source->size = size;
+            if (!++artwork_revision)
+                ++artwork_revision;
+            source->track.artwork_revision = artwork_revision;
+        }
+    }
+    merge_track();
+    pthread_mutex_unlock(&metadata_lock);
+}
+
+void demo_track_reset(void)
+{
+    pthread_mutex_lock(&metadata_lock);
+    current_track = airplay.track = iap2.track = (carplay_phone_track_t){ 0 };
+    airplay.size = iap2.size = 0;
+    pthread_mutex_unlock(&metadata_lock);
+}
+
 void demo_track_update(const rtcp_now_playing_details_t *update, void *context)
 {
     (void)context;
-    pthread_mutex_lock(&metadata_lock);
-    carplay_phone_track_update(&current_track, update, update->has_artwork_transfer_id);
-    if (update->has_artwork && !update->invalidated)
-    {
-        current_track.artwork_revision = 0;
-        if (update->artwork && update->artwork_length && update->artwork_length <= sizeof(artwork))
-        {
-            artwork_size = update->artwork_length;
-            memcpy(artwork, update->artwork, artwork_size);
-            if (!++artwork_revision)
-                ++artwork_revision;
-            current_track.artwork_revision = artwork_revision;
-        }
-    }
-    pthread_mutex_unlock(&metadata_lock);
+    update_track(&airplay, update);
+}
+
+void demo_iap2_track_update(const rtcp_now_playing_details_t *update, void *context)
+{
+    (void)context;
+    update_track(&iap2, update);
 }
 
 void demo_phone_update(const rtcp_phone_status_t *update, void *context)

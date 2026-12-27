@@ -107,6 +107,14 @@ void projection_video_source(uint64_t session, uint32_t stream)
     pthread_mutex_unlock(&video.mutex);
 }
 
+bool projection_video_full(void)
+{
+    pthread_mutex_lock(&video.mutex);
+    bool full = !video.failed && video.count == FRAME_COUNT;
+    pthread_mutex_unlock(&video.mutex);
+    return full;
+}
+
 unsigned projection_video_generation(void)
 {
     pthread_mutex_lock(&video.mutex);

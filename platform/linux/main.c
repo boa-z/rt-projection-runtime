@@ -69,7 +69,14 @@ static int accept_peer(int listener, rtcp_addr_t *peer)
 
 static int udp_on_interface(uint8_t family, uint16_t port, bool reuse)
 {
-    return rtcp_net_linux_udp_open_on(family, port, reuse, active_interface);
+    int fd = rtcp_net_linux_udp_open_on(family, port, reuse, active_interface);
+    if (fd >= 0 && !port && !reuse)
+    {
+        /* Leave room for a batch of RTP datagrams during receiver stalls. */
+        int bytes = 512 * 1024;
+        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &bytes, sizeof(bytes));
+    }
+    return fd;
 }
 
 static int join_on_interface(int fd, const uint8_t group[4])
@@ -231,7 +238,7 @@ static void invalidate_session(demo_service_ipc_t *ipc)
 {
     ++ipc->status.session;
     demo_ipc_reset_video(ipc);
-    demo_track_update(&(rtcp_now_playing_details_t){ .invalidated = true }, NULL);
+    demo_track_reset();
     demo_phone_update(&(rtcp_phone_status_t){ .kind = RTCP_PHONE_STATUS_INVALIDATED }, NULL);
     demo_route_update(&(rtcp_route_details_t){ .invalidated = true }, NULL);
 }

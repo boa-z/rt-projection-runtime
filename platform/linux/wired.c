@@ -524,7 +524,7 @@ static void serve(wired_phone_t *phone, int network_interface)
         .transport = IAP2_SESSION_TRANSPORT_WIRED_USB,
         .car_play_interface_number = (uint8_t)network_interface,
         .wired_reinvite_delay_ms = 5000,
-        .on_now_playing_details = demo_track_update,
+        .on_now_playing_details = demo_iap2_track_update,
         .on_device_time = demo_device_time,
         .notify_device_time_invalidation = true,
         .on_phone_status = demo_phone_update,

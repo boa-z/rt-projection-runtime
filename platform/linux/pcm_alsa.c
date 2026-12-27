@@ -76,7 +76,7 @@ static void *capture(void *context)
 
 bool demo_pcm_mic_open(const char *name)
 {
-    microphone.device = projection_alsa_open(name, SND_PCM_STREAM_CAPTURE, 16000, 1, NULL);
+    microphone.device = projection_alsa_open(name, SND_PCM_STREAM_CAPTURE, 16000, 1, 40000, NULL);
     if (microphone.device && snd_pcm_type(microphone.device) == SND_PCM_TYPE_NULL)
     {
         snd_pcm_close(microphone.device);
@@ -297,7 +297,7 @@ static void *play(void *unused)
             continue;
         }
         if (!pcm)
-            pcm = projection_alsa_open(output.name, SND_PCM_STREAM_PLAYBACK, 48000, 2, NULL);
+            pcm = projection_alsa_open(output.name, SND_PCM_STREAM_PLAYBACK, 48000, 2, 40000, NULL);
         if (!pcm)
         {
             projection_sleep_ms(50);

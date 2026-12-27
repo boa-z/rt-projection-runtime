@@ -16,14 +16,14 @@ void demo_audio_set_mic_muted(bool muted)
     atomic_store(&mic_muted, muted);
 }
 
-snd_pcm_t *projection_alsa_open(const char *name, snd_pcm_stream_t direction, unsigned rate, unsigned channels, int *error)
+snd_pcm_t *projection_alsa_open(const char *name, snd_pcm_stream_t direction, unsigned rate, unsigned channels, unsigned latency_us, int *error)
 {
     snd_pcm_t *pcm;
     int result = snd_pcm_open(&pcm, name, direction, SND_PCM_NONBLOCK);
     if (result >= 0)
     {
         result = snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
-                                    channels, rate, 1, 40000);
+                                    channels, rate, 1, latency_us);
         if (result == 0)
             return pcm;
         snd_pcm_close(pcm);

@@ -206,7 +206,9 @@ static void method(GDBusConnection *connection, const gchar *sender, const gchar
         g_variant_get(arguments, "(&o&s)", &device, &service);
         if (!radio.receiver || !adapter_peer(device) || g_ascii_strcasecmp(service, uuid))
         {
-            fprintf(stderr, "carplay: Bluetooth authorization rejected: CarPlay service or wireless listener unavailable\n");
+            fprintf(stderr, "carplay: Bluetooth authorization rejected service=%s reason=%s\n", service,
+                    !radio.receiver ? "listener-unavailable" : !adapter_peer(device) ? "other-adapter"
+                                                                                     : "other-service");
             g_dbus_method_invocation_return_dbus_error(invocation, "org.bluez.Error.Rejected", "Service unavailable");
             return;
         }
@@ -536,7 +538,7 @@ static iap2_session_t *new_link(bool tunnel)
         .context = tunnel ? &radio.tunnel_failed : &radio.link_failed,
         .airplay_tunnel = tunnel,
         .wireless_invite_delay_ms = tunnel ? 0 : 1500,
-        .on_now_playing_details = tunnel ? demo_track_update : NULL,
+        .on_now_playing_details = tunnel ? demo_iap2_track_update : NULL,
         .on_device_time = tunnel ? demo_device_time : NULL,
         .notify_device_time_invalidation = true,
         .on_phone_status = tunnel ? demo_phone_update : NULL,

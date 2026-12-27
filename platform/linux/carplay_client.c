@@ -17,7 +17,7 @@ struct cp_client
     char directory[sizeof(((struct sockaddr_un *)0)->sun_path)];
     uint32_t capabilities;
     bool watching, owner, configured, awaiting_idr;
-    uint64_t diagnostic_at;
+    uint64_t diagnostic_at, details_deadline;
     cp_state state;
     uint8_t header[DEMO_VIDEO_HEADER];
     cp_video_header packet;
@@ -40,8 +40,11 @@ void cp_client_reset_video(cp_client *client)
 static int disconnect_client(cp_client *client, int result)
 {
     cp_client_reset_video(client);
+    if (client->owner && result < 0)
+        fprintf(stderr, "carplay: HMI control disconnect rc=%d details_pending=%u\n", result, client->details_deadline != 0);
     if (client->control >= 0)
         close(client->control);
+    client->details_deadline = 0;
     client->control = -1;
     client->owner = false;
     return result;
@@ -72,12 +75,30 @@ static int receive(cp_client *client, char *reply, int timeout_ms)
     return 1;
 }
 
+/* A synchronous UI command may overtake an outstanding metadata refresh.
+ * Consume its reply first so a DETAILS packet can never become a command ACK. */
+static int finish_details(cp_client *client, char *reply, int timeout_ms)
+{
+    int result = receive(client, reply, timeout_ms);
+    if (result)
+        client->details_deadline = 0;
+    else if (timeout_ms || demo_video_now_ms() >= client->details_deadline)
+        return disconnect_client(client, CP_ETIMEDOUT);
+    return result;
+}
+
 static int exchange(cp_client *client, const char *request, char *reply)
 {
     if (!client)
         return CP_EINVAL;
     if (client->watching)
         return CP_ESTATE;
+    if (client->details_deadline)
+    {
+        int pending = finish_details(client, reply, 250);
+        if (pending < 0)
+            return pending;
+    }
     size_t size = strlen(request);
     if (client->control < 0 || send(client->control, request, size, MSG_NOSIGNAL) != (ssize_t)size)
         return disconnect_client(client, CP_EIO);
@@ -188,8 +209,10 @@ int cp_client_next(cp_client *client, cp_state *state, int timeout_ms)
 
 int cp_client_follow(cp_client *client, cp_client *observer, cp_state *state)
 {
-    if (!client || !observer || !state || !client->owner || strcmp(client->directory, observer->directory))
+    if (!client || !observer || !state || strcmp(client->directory, observer->directory))
         return CP_EINVAL;
+    if (!client->owner)
+        return CP_ESTATE;
     int result = cp_client_next(observer, state, 0);
     if (result == 1)
         apply_state(client, state);
@@ -201,8 +224,9 @@ void cp_client_wait(cp_client *client, cp_client *observer, int timeout_ms)
     struct pollfd fds[] = {
         { .fd = client ? client->video : -1, .events = POLLIN },
         { .fd = observer ? observer->control : -1, .events = POLLIN },
+        { .fd = client && client->details_deadline ? client->control : -1, .events = POLLIN },
     };
-    poll(fds, 2, timeout_ms);
+    poll(fds, 3, timeout_ms);
 }
 
 int cp_client_claim(cp_client *client, bool claim)
@@ -265,16 +289,8 @@ int cp_client_send(cp_client *client, const cp_request *request)
     return command(client, message);
 }
 
-int cp_client_details(cp_client *client, cp_details *details)
+static int parse_details(char *reply, cp_details *details)
 {
-    if (!client || !details || !client->owner)
-        return CP_ESTATE;
-    if (!(client->capabilities & CP_CAP_DETAILS))
-        return CP_ENOTSUP;
-    char reply[DEMO_CONTROL_MAX];
-    int result = exchange(client, "DETAILS", reply);
-    if (result != CP_OK)
-        return result;
     cp_details value = { 0 };
     int end = 0;
     if (sscanf(reply, "DETAILS 1 %" SCNu64 " %" SCNd64 " %d %u %u %u %u %u %u %u %u %u %u %u %u %u %u %d %d %d %d%n",
@@ -299,6 +315,38 @@ int cp_client_details(cp_client *client, cp_details *details)
     return CP_OK;
 }
 
+int cp_client_details(cp_client *client, cp_details *details)
+{
+    if (!client || !details || !client->owner)
+        return CP_ESTATE;
+    if (!(client->capabilities & CP_CAP_DETAILS))
+        return CP_ENOTSUP;
+    char reply[DEMO_CONTROL_MAX];
+    int result = exchange(client, "DETAILS", reply);
+    if (result != CP_OK)
+        return result;
+    return parse_details(reply, details);
+}
+
+int cp_client_poll_details(cp_client *client, cp_details *details)
+{
+    if (!client || !details || !client->owner)
+        return CP_ESTATE;
+    if (!(client->capabilities & CP_CAP_DETAILS))
+        return CP_ENOTSUP;
+    if (!client->details_deadline)
+    {
+        if (send(client->control, "DETAILS", 7, MSG_NOSIGNAL) != 7)
+            return disconnect_client(client, CP_EIO);
+        client->details_deadline = demo_video_now_ms() + 3000;
+    }
+    char reply[DEMO_CONTROL_MAX];
+    int result = finish_details(client, reply, 0);
+    if (result != 1)
+        return result;
+    return parse_details(reply, details) == CP_OK ? 1 : CP_EIO;
+}
+
 int cp_client_simulate(cp_client *client, const cp_details *details)
 {
     if (!client || !client->owner || !details)
@@ -316,6 +364,9 @@ int cp_client_cover(cp_client *client, uint32_t revision, uint8_t data[CP_COVER_
 {
     if (!client || !client->owner || client->watching || !revision || !data)
         return CP_ESTATE;
+    /* The launcher can retry cover reads after applying pending metadata. */
+    if (client->details_deadline)
+        return CP_ENOENT;
     char request[32];
     int size = snprintf(request, sizeof(request), "COVER %" PRIu32, revision);
     if (send(client->control, request, size, MSG_NOSIGNAL) != size)

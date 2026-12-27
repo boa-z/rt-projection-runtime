@@ -566,6 +566,10 @@ static void video_step(demo_service_ipc_t *ipc)
             close(viewer);
         else
         {
+            /* Absorb a short decode backlog in the stream socket while the
+             * launcher waits for space in the decoder queue. */
+            int capacity = 512 * 1024;
+            setsockopt(viewer, SOL_SOCKET, SO_SNDBUF, &capacity, sizeof(capacity));
             ipc->viewer = viewer;
             ipc->need_keyframe = true;
             ipc->awaiting_idr = true;

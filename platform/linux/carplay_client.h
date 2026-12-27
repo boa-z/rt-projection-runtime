@@ -120,6 +120,9 @@ typedef struct
 #define CP_COVER_MAX (192U * 1024U)
 /** Query the exclusive HMI's extended snapshot. */
 int cp_client_details(cp_client *client, cp_details *details);
+/** Start or poll a DETAILS refresh. Returns 1 for a snapshot, 0 while pending,
+ * or a negative error. Synchronous commands supersede pending refreshes. */
+int cp_client_poll_details(cp_client *client, cp_details *details);
 /** Returns the byte count or a negative CP error. */
 int cp_client_cover(cp_client *client, uint32_t revision, uint8_t data[CP_COVER_MAX]);
 /** Configure the optional wireless simulation using the location fields. */
