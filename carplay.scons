@@ -23,12 +23,13 @@ repo = os.path.normpath(repo)
 
 src = Glob('app/carplay_app.c') + Glob('app/receiver_session.c') + Glob('app/phone_track.c') + Glob('app/projection_track.c')
 if GetDepend('RTCARPLAY_DEMO_LAUNCHER'):
-    src += Glob('ui/video_layer_policy.c')
+    if not GetDepend('PROJECTION_EXTERNAL_VIDEO'):
+        src += Glob('platform/artinchip/lubanlite/video_layer_policy.c')
     # Real local backends used by the Settings page; both compile to a
     # disabled stub when the image has no audio/PWM driver.
-    src += Glob('platform/audio_volume_lubanlite.c')
+    src += Glob('platform/audio_volume_rtthread.c')
     src += Glob('platform/backlight_lubanlite.c')
-    src += Glob('platform/launcher_touch_lubanlite.c')
+    src += Glob('platform/launcher_touch_lvgl.c')
 if GetDepend('RTCARPLAY_D213_BOARD_KEYS'):
     src += Glob('platform/board_keys_lubanlite.c')
 if GetDepend('RTCARPLAY_SINGLE_SCREEN_FUSION'):
@@ -39,7 +40,7 @@ if GetDepend('RTCARPLAY_AUTO_CONNECT'):
     src += Glob('app/connection_manager.c') + Glob('app/connection_retry.c')
     src += Glob('app/launcher_preferences.c')
 if GetDepend('RTCARPLAY_INTERNET_SHARE'):
-    src += Glob('platform/internet_share_lubanlite.c')
+    src += Glob('platform/internet_share_lwip.c')
 if GetDepend('RTCARPLAY_INTERNET_SHARE'):
     src += Glob('app/network_manager.c')
 cpppath = [cwd, cwd + '/app', cwd + '/platform', cwd + '/ui']
@@ -50,19 +51,19 @@ src += Glob('app/pairing_files.c') + Glob('platform/carplay_mfi_provider.c')
 if GetDepend('RTCARPLAY_AUTO_CONNECT'):
     src += Glob('app/pairing_manager.c')
 if GetDepend('RTCARPLAY_AUDIO'):
-    src += Glob('platform/audio_sink_lubanlite.c')
+    src += Glob('platform/audio_sink_rtthread.c')
 if GetDepend('RTCARPLAY_MICROPHONE'):
-    src += Glob('platform/audio_input_lubanlite.c')
+    src += Glob('platform/audio_input_rtthread.c')
 if GetDepend('RTCARPLAY_TOUCH_PANEL'):
-    src += Glob('platform/touch_panel_lubanlite.c')
+    src += Glob('platform/touch_panel_rtthread.c')
 if GetDepend('RTCARPLAY_IAP2'):
-    src += Glob('app/iap2_link_lubanlite.c')
+    src += Glob('app/iap2_link_rtthread.c')
     src += Glob('app/gnss_demo.c')
 if GetDepend('RTCARPLAY_USB_HOST'):
     src += Glob('app/carplay_usb_cmd.c') + Glob('app/usb_pair_cache.c')
 
 # Luban-Lite board seams.  The include directory is shared by the Wi-Fi,
-# Bluetooth and MFi sources (rtcp_lubanlite.h declares all three interfaces).
+# Bluetooth and MFi sources (rtcp_board.h declares all three interfaces).
 if (GetDepend('LPKG_RT_CARPLAY_LUBANLITE_WIFI') or
         GetDepend('LPKG_RT_CARPLAY_LUBANLITE_BT') or
         GetDepend('LPKG_RT_CARPLAY_LUBANLITE_MFI') or
@@ -88,7 +89,7 @@ if GetDepend('LPKG_RT_CARPLAY_LUBANLITE_WIFI'):
 
 # Luban-Lite Bluetooth seam: Zephyr Classic BR/EDR + RFCOMM for iAP2.
 if GetDepend('LPKG_RT_CARPLAY_LUBANLITE_BT'):
-    src += Glob('platform/rtcp_bt_lubanlite.c')
+    src += Glob('platform/rtcp_bt_zephyr.c')
 
     # The zephyr-bluetooth package ships no settings core; this file backs
     # CONFIG_BT_SETTINGS with an RT-Thread DFS file so BR/EDR link keys (and
@@ -108,23 +109,23 @@ if GetDepend('RTCARPLAY_MFI') and GetDepend('LPKG_RT_CARPLAY_LUBANLITE_MFI'):
     src += Glob('platform/rtcp_mfi_lubanlite.c')
 
 if GetDepend('RTCARPLAY_MICROPHONE'):
-    src += Glob('platform/rtcp_audio_capture_lubanlite.c')
+    src += Glob('platform/rtcp_audio_capture_rtthread.c')
     cpppath.append(cwd + '/platform')
 
 # Luban-Lite wired USB host seam: CherryUSB host stack, Apple USBMUX class
 # driver and the configuration-selection hook.  The CherryUSB headers are
 # only added to this group (the stack builds its own copy with its own paths).
 if GetDepend('LPKG_RT_CARPLAY_LUBANLITE_USB'):
-    src += Glob('platform/rtcp_usb_lubanlite.c')
+    src += Glob('platform/rtcp_usb_cherryusb.c')
     if GetDepend('RTCARPLAY_NATIVE_NCM'):
         if GetDepend('LPKG_USING_CHERRYUSB_IPHETH') or GetDepend('LPKG_CHERRYUSB_HOST_NCM'):
             raise RuntimeError('Native CarPlay NCM requires exclusive USB network ownership; disable IPHETH and upstream NCM')
         src += Glob('platform/native_ncm_codec.c')
-        src += Glob('platform/native_ncm_lubanlite.c')
+        src += Glob('platform/native_ncm_cherryusb.c')
 
     # NCM netdev helpers; the CherryUSB NCM class needs lwIP.
     if GetDepend('RT_USING_LWIP'):
-        src += Glob('platform/rtcp_net_lubanlite.c')
+        src += Glob('platform/rtcp_net_lwip.c')
 
 # These sources previously inherited the SDK group's force-included logger.
 # Keep that provider local to the host group after moving the implementations.

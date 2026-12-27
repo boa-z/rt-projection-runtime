@@ -10,7 +10,7 @@
  * TCP/IP core lock, and the address string is copied out before unlocking
  * because ip6addr_ntoa() returns a shared buffer.
  */
-#include "rtcp_lubanlite.h"
+#include "rtcp_board.h"
 
 #include <string.h>
 

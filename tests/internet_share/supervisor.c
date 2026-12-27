@@ -3,7 +3,7 @@
 #define RTCARPLAY_INTERNET_WAN        "e0"
 #define RTCARPLAY_INTERNET_PROBE_HOST "probe.example"
 #define RTCARPLAY_INTERNET_PROBE_PATH "/generate_204"
-#include "../../platform/internet_share_lubanlite.c"
+#include "../../platform/internet_share_lwip.c"
 #include "lwip/init.h"
 #include "lwip/ip4.h"
 #include "lwip/dhcp.h"

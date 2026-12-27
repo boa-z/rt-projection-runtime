@@ -181,8 +181,8 @@ static void usage(FILE *stream)
 #endif
 #ifdef CARPLAY_LVGL
     fprintf(stream, "  Add --dashboard after PEER_NAME to display Android Auto media on the local Phone Hub.\n");
-#ifdef PROJECTION_AIC_DISPLAY
-    fprintf(stream, "  Add --display to present video through the ArtInChip decoder and Launcher.\n");
+#ifdef PROJECTION_LOCAL_VIDEO
+    fprintf(stream, "  Add --display to present video through the selected decoder and Launcher.\n");
 #endif
 #endif
 #ifdef CARPLAY_USB
@@ -691,7 +691,7 @@ int main(int argc, char **argv)
             else if (!strcmp(argv[index], "--dashboard"))
                 dashboard = true;
 #endif
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
             else if (!strcmp(argv[index], "--display"))
                 display = dashboard = true;
 #endif

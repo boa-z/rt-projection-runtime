@@ -4,7 +4,7 @@
 #define RT_ENOMEM        12
 #define RT_IPC_FLAG_PRIO 1
 #define INIT_PREV_EXPORT(fn)
-#include "../../platform/androidauto_usb_lubanlite.c"
+#include "../../platform/androidauto_usb_cherryusb.c"
 
 static struct usbh_bus bus;
 static struct usbh_hub hub;

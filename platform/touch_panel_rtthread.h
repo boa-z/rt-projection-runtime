@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * Luban-Lite touch panel: RT-Thread CTP device -> CarPlay touch events.
+ * RT-Thread CTP device -> CarPlay touch events.
  *
  * The panel driver (GT911 on demo128-nand-carplay) delivers points on its
  * interrupt; this module reads them and forwards DOWN/MOVE/UP with the

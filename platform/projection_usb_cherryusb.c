@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <rtthread.h>
 #include <string.h>
-#include "projection_usb_lubanlite.h"
+#include "projection_usb_cherryusb.h"
 #include "projection_status.h"
 #ifdef PROJECTION_RTTHREAD_AA_USB
-#include "androidauto_usb_lubanlite.h"
+#include "androidauto_usb_cherryusb.h"
 #ifndef LPKG_RT_CARPLAY_LUBANLITE_USB
 uint8_t usbh_get_hport_active_config_index(struct usbh_hubport *port)
 {

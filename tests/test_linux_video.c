@@ -1,6 +1,6 @@
 #define ioctl         video_ioctl
 #define rtcp_os_linux video_clock
-#include "../platform/linux/video.c"
+#include "../platform/artinchip/luban/video.c"
 #undef rtcp_os_linux
 #undef ioctl
 #include <assert.h>
@@ -91,7 +91,7 @@ static int present(struct mpp_decoder *decoder, scanout_t *held, scanout_t *pend
 {
     int base = decoder->first_fd;
     struct mpp_frame frame = { .buf = { .format = MPP_FMT_YUV420P, .size = { 800, 480 }, .fd = { base, base + 1, base + 2 } } };
-    return show_frame(&frame, held, pending, decoder, demo_video_generation());
+    return show_frame(&frame, held, pending, decoder, projection_video_generation());
 }
 
 static carplay_fusion_snapshot_t snapshot(void)
@@ -107,87 +107,87 @@ static const uint8_t predicted[] = { 0, 0, 1, 0x41, 0x80 };
 
 static void test_duplicate(void)
 {
-    assert(demo_video_enqueue(false, idr, sizeof(idr), 0) == DEMO_VIDEO_WAIT_IDR);
-    assert(demo_video_enqueue(true, config, sizeof(config), 0) == DEMO_VIDEO_QUEUED);
-    assert(demo_video_enqueue(false, predicted, sizeof(predicted), 1) == DEMO_VIDEO_WAIT_IDR);
-    assert(demo_video_enqueue(false, idr, sizeof(idr), 2) == DEMO_VIDEO_QUEUED);
-    assert(demo_video_visible());
-    unsigned generation = demo_video_generation();
+    assert(projection_video_submit(false, idr, sizeof(idr), 0, 0) == PROJECTION_VIDEO_WAIT_IDR);
+    assert(projection_video_submit(true, config, sizeof(config), 0, 0) == PROJECTION_VIDEO_QUEUED);
+    assert(projection_video_submit(false, predicted, sizeof(predicted), 1, 0) == PROJECTION_VIDEO_WAIT_IDR);
+    assert(projection_video_submit(false, idr, sizeof(idr), 2, 0) == PROJECTION_VIDEO_QUEUED);
+    assert(projection_video_visible());
+    unsigned generation = projection_video_generation();
     uint8_t copy[sizeof(config)];
     memcpy(copy, config, sizeof(copy));
-    assert(demo_video_enqueue(true, copy, sizeof(copy), 3) == DEMO_VIDEO_DUPLICATE);
-    assert(video.count == 1 && demo_video_generation() == generation && !video.waiting_idr);
-    assert(video.frames[video.first].timestamp == 2 && demo_video_visible());
-    assert(!demo_video_needs_keyframe());
-    assert(demo_video_enqueue(false, predicted, sizeof(predicted), 4) == DEMO_VIDEO_QUEUED);
+    assert(projection_video_submit(true, copy, sizeof(copy), 3, 0) == PROJECTION_VIDEO_DUPLICATE);
+    assert(video.count == 1 && projection_video_generation() == generation && !video.waiting_idr);
+    assert(video.frames[video.first].timestamp == 2 && projection_video_visible());
+    assert(!projection_video_needs_keyframe());
+    assert(projection_video_submit(false, predicted, sizeof(predicted), 4, 0) == PROJECTION_VIDEO_QUEUED);
 }
 
 static void check_recovery(unsigned generation)
 {
     const uint8_t continuation[] = { 0, 0, 1, 0x65, 0x40 };
-    assert(!video.count && video.waiting_idr && demo_video_visible());
-    assert(demo_video_generation() == generation);
+    assert(!video.count && video.waiting_idr && projection_video_visible());
+    assert(projection_video_generation() == generation);
     assert(video.config_size == sizeof(config) && !memcmp(video.config, config, sizeof(config)));
     video.retry_at = 0;
-    assert(demo_video_needs_keyframe());
+    assert(projection_video_needs_keyframe());
     clock_ms += 499;
-    assert(!demo_video_needs_keyframe());
+    assert(!projection_video_needs_keyframe());
     ++clock_ms;
-    assert(demo_video_needs_keyframe());
-    assert(demo_video_enqueue(true, config, sizeof(config), 7) == DEMO_VIDEO_DUPLICATE);
-    assert(demo_video_enqueue(false, predicted, sizeof(predicted), 8) == DEMO_VIDEO_WAIT_IDR);
-    assert(demo_video_enqueue(false, continuation, sizeof(continuation), 9) == DEMO_VIDEO_WAIT_IDR);
-    assert(demo_video_enqueue(false, idr, sizeof(idr) - 1, 10) == DEMO_VIDEO_WAIT_IDR);
-    assert(!video.count && demo_video_visible());
-    assert(demo_video_enqueue(false, idr, sizeof(idr), 11) == DEMO_VIDEO_QUEUED);
-    assert(video.count == 1 && !video.waiting_idr && demo_video_visible());
+    assert(projection_video_needs_keyframe());
+    assert(projection_video_submit(true, config, sizeof(config), 7, 0) == PROJECTION_VIDEO_DUPLICATE);
+    assert(projection_video_submit(false, predicted, sizeof(predicted), 8, 0) == PROJECTION_VIDEO_WAIT_IDR);
+    assert(projection_video_submit(false, continuation, sizeof(continuation), 9, 0) == PROJECTION_VIDEO_WAIT_IDR);
+    assert(projection_video_submit(false, idr, sizeof(idr) - 1, 10, 0) == PROJECTION_VIDEO_WAIT_IDR);
+    assert(!video.count && projection_video_visible());
+    assert(projection_video_submit(false, idr, sizeof(idr), 11, 0) == PROJECTION_VIDEO_QUEUED);
+    assert(video.count == 1 && !video.waiting_idr && projection_video_visible());
     const encoded_frame_t *frame = &video.frames[video.first];
     assert(frame->idr && frame->timestamp == 11 && frame->size == sizeof(idr));
     assert(!memcmp(frame->bytes, idr, sizeof(idr)));
-    assert(demo_video_enqueue(false, predicted, sizeof(predicted), 12) == DEMO_VIDEO_QUEUED);
+    assert(projection_video_submit(false, predicted, sizeof(predicted), 12, 0) == PROJECTION_VIDEO_QUEUED);
 }
 
 static void test_recovery(void)
 {
-    unsigned generation = demo_video_generation();
+    unsigned generation = projection_video_generation();
     for (unsigned index = video.count; index < FRAME_COUNT; ++index)
-        assert(demo_video_enqueue(false, predicted, sizeof(predicted), 5) == DEMO_VIDEO_QUEUED);
-    assert(demo_video_enqueue(false, predicted, sizeof(predicted), 6) == DEMO_VIDEO_OVERFLOW);
+        assert(projection_video_submit(false, predicted, sizeof(predicted), 5, 0) == PROJECTION_VIDEO_QUEUED);
+    assert(projection_video_submit(false, predicted, sizeof(predicted), 6, 0) == PROJECTION_VIDEO_OVERFLOW);
     check_recovery(generation);
-    demo_video_resync(-1);
-    assert(demo_video_visible() && !demo_video_needs_keyframe());
+    projection_video_resync(-1);
+    assert(projection_video_visible() && !projection_video_needs_keyframe());
     clock_ms += 499;
-    demo_video_resync(-1);
-    assert(demo_video_visible() && !demo_video_needs_keyframe());
+    projection_video_resync(-1);
+    assert(projection_video_visible() && !projection_video_needs_keyframe());
     ++clock_ms;
-    assert(demo_video_needs_keyframe());
+    assert(projection_video_needs_keyframe());
     check_recovery(generation);
     static const uint8_t oversized[FRAME_CAP + 1];
-    assert(demo_video_enqueue(false, oversized, sizeof(oversized), 13) == DEMO_VIDEO_OVERFLOW);
+    assert(projection_video_submit(false, oversized, sizeof(oversized), 13, 0) == PROJECTION_VIDEO_OVERFLOW);
     check_recovery(generation);
     for (unsigned index = video.count; index < FRAME_COUNT; ++index)
-        assert(demo_video_enqueue(false, predicted, sizeof(predicted), 14) == DEMO_VIDEO_QUEUED);
-    assert(demo_video_enqueue(false, idr, sizeof(idr), 15) == DEMO_VIDEO_QUEUED);
+        assert(projection_video_submit(false, predicted, sizeof(predicted), 14, 0) == PROJECTION_VIDEO_QUEUED);
+    assert(projection_video_submit(false, idr, sizeof(idr), 15, 0) == PROJECTION_VIDEO_QUEUED);
     assert(video.count == 1 && video.frames[video.first].timestamp == 15);
-    assert(demo_video_visible() && !demo_video_needs_keyframe());
+    assert(projection_video_visible() && !projection_video_needs_keyframe());
 }
 
 static void test_session_end(void)
 {
-    demo_video_session(false);
-    assert(!demo_video_visible() && !video.count && !video.config_size);
-    assert(!demo_video_needs_keyframe() && !snapshot().video_active);
+    projection_video_session(false);
+    assert(!projection_video_visible() && !video.count && !video.config_size);
+    assert(!projection_video_needs_keyframe() && !snapshot().video_active);
     assert(!carplay_fusion_resume_latched_projection());
-    demo_video_session(true);
-    assert(demo_video_enqueue(false, idr, sizeof(idr), 0) == DEMO_VIDEO_WAIT_IDR);
-    assert(demo_video_enqueue(true, config, sizeof(config), 0) == DEMO_VIDEO_QUEUED);
-    unsigned generation = demo_video_generation();
+    projection_video_session(true);
+    assert(projection_video_submit(false, idr, sizeof(idr), 0, 0) == PROJECTION_VIDEO_WAIT_IDR);
+    assert(projection_video_submit(true, config, sizeof(config), 0, 0) == PROJECTION_VIDEO_QUEUED);
+    unsigned generation = projection_video_generation();
     uint8_t changed[sizeof(config)];
     memcpy(changed, config, sizeof(config));
     changed[sizeof(changed) - 1] ^= 1;
-    assert(demo_video_enqueue(true, changed, sizeof(changed), 0) == DEMO_VIDEO_QUEUED);
-    assert(demo_video_generation() != generation && video.waiting_idr);
-    demo_video_session(false);
+    assert(projection_video_submit(true, changed, sizeof(changed), 0, 0) == PROJECTION_VIDEO_QUEUED);
+    assert(projection_video_generation() != generation && video.waiting_idr);
+    projection_video_session(false);
 }
 
 static void test_fences(void)
@@ -196,11 +196,11 @@ static void test_fences(void)
     scanout_t held = { 0 }, pending = { 0 };
     assert(present(&first, &held, &pending) == DEC_OK);
     expect("add10 add11 add12 layer10 vsync0");
-    assert(held.owner == &first && !pending.owner && demo_video_visible());
+    assert(held.owner == &first && !pending.owner && projection_video_visible());
     failed_fences = 3;
     assert(present(&second, &held, &pending) == RTCP_EIO);
     expect("add20 add21 add22 layer20 vsync-1 vsync-1 vsync-1");
-    assert(held.owner == &first && pending.owner == &second && demo_video_visible());
+    assert(held.owner == &first && pending.owner == &second && projection_video_visible());
     fail_disable = true;
     assert(!release_output(&second, &held, &pending));
     expect("layer0");
@@ -215,14 +215,14 @@ static void test_fences(void)
     assert(!held.owner && !pending.owner && first.destroyed && !second.destroyed);
     assert(release_output(&second, &held, &pending));
     expect("");
-    demo_video_session(false);
+    projection_video_session(false);
 }
 
 static void test_fusion(void)
 {
     struct mpp_decoder first = { .first_fd = 30 }, second = { .first_fd = 40 };
     scanout_t held = { 0 }, pending = { 0 };
-    demo_video_session(true);
+    projection_video_session(true);
     assert(carplay_fusion_set_mode(CARPLAY_FULLSCREEN) == RTCP_OK);
     assert(present(&first, &held, &pending) == DEC_OK);
     expect("add30 add31 add32 layer30 vsync0");
@@ -230,7 +230,7 @@ static void test_fusion(void)
     test_duplicate();
     test_recovery();
     carplay_fusion_set_projection_hidden(true);
-    assert(snapshot().effective == CARPLAY_LOCAL && snapshot().video_active && demo_video_visible());
+    assert(snapshot().effective == CARPLAY_LOCAL && snapshot().video_active && projection_video_visible());
     assert(!carplay_fusion_resume_latched_projection());
     carplay_fusion_resume_projection_on_frame();
     assert(carplay_fusion_resume_latched_projection());
@@ -254,7 +254,7 @@ static void test_fusion(void)
 
 int main(void)
 {
-    assert(demo_video_enqueue(true, config, sizeof(config), 0) == DEMO_VIDEO_FATAL);
+    assert(projection_video_submit(true, config, sizeof(config), 0, 0) == PROJECTION_VIDEO_FATAL);
     assert(carplay_fusion_init(800, 480) == RTCP_OK);
     video.width = 800;
     video.height = 480;
@@ -265,13 +265,27 @@ int main(void)
     }
     video.running = true;
     video.waiting_idr = true;
-    demo_video_session(true);
-    assert(demo_video_enqueue(false, NULL, sizeof(idr), 0) == DEMO_VIDEO_FATAL);
-    assert(demo_video_enqueue(false, idr, 0, 0) == DEMO_VIDEO_FATAL);
-    assert(demo_video_enqueue(false, idr, sizeof(idr), UINT64_MAX) == DEMO_VIDEO_FATAL);
+    projection_video_session(true);
+    assert(projection_video_submit(false, NULL, sizeof(idr), 0, 0) == PROJECTION_VIDEO_FATAL);
+    assert(projection_video_submit(false, idr, 0, 0, 0) == PROJECTION_VIDEO_FATAL);
+    assert(projection_video_submit(false, idr, sizeof(idr), UINT64_MAX, 0) == PROJECTION_VIDEO_FATAL);
     test_fences();
     test_fusion();
+    struct mpp_decoder decoder = { .first_fd = 50 };
+    assert(present(&decoder, &video.held, &video.pending) == DEC_OK);
+    expect("add50 add51 add52 layer50 vsync0");
+    video.retained_decoder = &decoder;
     video.running = false;
-    demo_video_close();
+    video.failed = true;
+    fail_disable = true;
+    assert(projection_video_stop() == RTCP_EIO);
+    expect("layer0");
+    assert(video.held.owner == &decoder && !decoder.destroyed && video.frames[0].bytes);
+    fail_disable = false;
+    assert(projection_video_stop() == RTCP_OK);
+    expect("layer0 vsync0 rm52 rm51 rm50 put50 destroy50");
+    assert(!video.frames[0].bytes && !video.failed && !projection_video_visible());
+    assert(projection_video_stop() == RTCP_OK);
+    expect("");
     return 0;
 }

@@ -17,7 +17,7 @@
  * The private key never leaves the coprocessor: this file can read the
  * certificate and ask for a signature, nothing else.
  */
-#include "rtcp_lubanlite.h"
+#include "rtcp_board.h"
 
 #include <stdatomic.h>
 #include <string.h>

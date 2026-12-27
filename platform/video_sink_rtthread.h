@@ -1,13 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/*
- * Luban-Lite video sink: MPP H.264 decoder -> DE video layer.
- *
- * The AirPlay Screen stream delivers Annex-B access units.  This sink splits
- * them into NAL units, decodes them on its own thread and presents the
- * resulting NV12 frames through the "aicfb" device.  It is the on-board
- * counterpart of the Linux simulator's H.264 dump and requires the SDK's
- * VE driver (CONFIG_AIC_MPP_H264_DEC_ENABLE).
- */
+/* RT-Thread receiver callbacks and display diagnostics. The adapter converts
+ * AirPlay nanoseconds to the microseconds used by projection/video.h. */
 #pragma once
 
 #include <stdbool.h>

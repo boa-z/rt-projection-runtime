@@ -69,10 +69,10 @@ static uint64_t s_handoff_at_ms;
 static void iap2_session_advance(void *session, uint64_t at) { assert(session && at==now); }
 static void tunnel_send_gnss(uint64_t at) { assert(at==now); }
 '''
-source += function('platform/rtcp_bt_lubanlite.c', 'unsigned rtcp_bt_lubanlite_bootstrap_generation(void)')
-source += function('platform/rtcp_bt_lubanlite.c', 'int rtcp_bt_lubanlite_handoff(unsigned generation)')
-source += function('app/iap2_link_lubanlite.c', 'bool carplay_iap2_tunnel_tick(void *context)')
-source += function('app/iap2_link_lubanlite.c', 'bool carplay_iap2_request_handoff(const char *device, void *context)')
+source += function('platform/rtcp_bt_zephyr.c', 'unsigned rtcp_bt_lubanlite_bootstrap_generation(void)')
+source += function('platform/rtcp_bt_zephyr.c', 'int rtcp_bt_lubanlite_handoff(unsigned generation)')
+source += function('app/iap2_link_rtthread.c', 'bool carplay_iap2_tunnel_tick(void *context)')
+source += function('app/iap2_link_rtthread.c', 'bool carplay_iap2_request_handoff(const char *device, void *context)')
 source += r'''
 static void reset(void) {
     state=BT_CONN_STATE_CONNECTED; disconnect_result=lookups=refs=disconnects=0;

@@ -10,7 +10,7 @@
  *     "Command not found" even though the in-tree API compiles.
  *   - The custom IE list cannot be added twice; delete before re-adding.
  */
-#include "rtcp_lubanlite.h"
+#include "rtcp_board.h"
 
 #include <string.h>
 

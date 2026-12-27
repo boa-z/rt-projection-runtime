@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "audio_input_lubanlite.h"
-#include "rtcp_audio_capture_lubanlite.h"
+#include "audio_input_rtthread.h"
+#include "rtcp_audio_capture_rtthread.h"
 #include "rtcp/rtcp.h"
 #include "audio_voice.h"
 #include "mbedtls/platform_util.h"

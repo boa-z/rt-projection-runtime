@@ -8,12 +8,12 @@
 #include "connection_retry.h"
 #include "carplay_app.h"
 #include "carplay_usb.h"
-#include "video_sink_lubanlite.h"
-#include "iap2_link_lubanlite.h"
+#include "video_sink_rtthread.h"
+#include "iap2_link_rtthread.h"
 #include "rtcp/rtcp.h"
 #include "launcher_preferences.h"
 #if defined(RTCARPLAY_MICROPHONE)
-#include "audio_input_lubanlite.h"
+#include "audio_input_rtthread.h"
 #endif
 
 static rt_mutex_t status_lock;

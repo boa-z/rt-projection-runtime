@@ -12,7 +12,9 @@
  * SPS/PPS are ignored; changed configuration and decode errors require an IDR
  * before decoding resumes. Cached configuration is replayed on recovery.
  */
-#include "video_sink_lubanlite.h"
+#include "video_sink_rtthread.h"
+#include "projection/h264.h"
+#include "projection/video.h"
 #if defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
 #include "fusion_display.h"
 #endif
@@ -28,7 +30,7 @@
 
 #include "artinchip_fb.h"
 #include "mpp_decoder.h"
-#include "projection_lubanlite.h"
+#include "projection_rtthread.h"
 
 #define TAG "carplay-vid"
 
@@ -275,40 +277,6 @@ static int video_set_display_observer_owned(carplay_video_display_cb_t callback,
 /* NAL queue                                                           */
 /* ------------------------------------------------------------------ */
 
-static const uint8_t *find_start_code(const uint8_t *cursor, const uint8_t *end)
-{
-    while ((size_t)(end - cursor) >= 3U)
-    {
-        if (cursor[0] == 0x00 && cursor[1] == 0x00 && cursor[2] == 0x01)
-        {
-            return cursor;
-        }
-        ++cursor;
-    }
-    return NULL;
-}
-
-static bool is_idr_start(const uint8_t *header, size_t available)
-{
-    /* first_mb_in_slice == 0 has a leading one in its Exp-Golomb code. */
-    return available >= 2U && (header[0] & 31U) == 5U && (header[1] & 0x80U);
-}
-
-static bool unit_starts_idr(const uint8_t *data, size_t len)
-{
-    const uint8_t *end = data + len;
-    const uint8_t *start = find_start_code(data, end);
-    while (start != NULL && (size_t)(end - start) > 3U)
-    {
-        const uint8_t *header = start + 3U;
-        unsigned type = header[0] & 31U;
-        if (type >= 1U && type <= 5U)
-            return is_idr_start(header, (size_t)(end - header));
-        start = find_start_code(header, end);
-    }
-    return false;
-}
-
 /* The producer owns queue admission under the queue mutex. Keep only the
  * newest queued SPS/PPS when abandoning stale pictures at an overrun. */
 static unsigned start_queue_recovery(video_sink_t *sink, bool incoming_config, uint8_t **reclaim)
@@ -368,21 +336,21 @@ static void drop_nal(video_sink_t *sink, const char *reason)
     }
 }
 
-static bool enqueue_nal(video_sink_t *sink, const uint8_t *data, size_t len,
-                        uint32_t pts_us, uint32_t arrival_ms, bool configure)
+static projection_video_result_t enqueue_nal(video_sink_t *sink, const uint8_t *data, size_t len,
+                                             uint32_t pts_us, uint32_t arrival_ms, bool configure)
 {
     if (len == 0U || len > SINK_MAX_UNIT_BYTES)
     {
         drop_nal(sink, "invalid_size");
-        return false;
+        return PROJECTION_VIDEO_FATAL;
     }
     bool checked_idr = !configure && sink->queue_wait_idr;
-    bool idr = checked_idr && unit_starts_idr(data, len);
+    bool idr = checked_idr && h264_starts_idr(data, len);
     if (checked_idr && !idr)
     {
         uint32_t lock_start = sink_now_us();
         if (rt_mutex_take(sink->lock, RT_WAITING_FOREVER) != RT_EOK)
-            return false;
+            return PROJECTION_VIDEO_FATAL;
         uint32_t locked = sink_now_us();
         bool filtered = sink->queue_wait_idr;
         if (filtered)
@@ -397,14 +365,14 @@ static bool enqueue_nal(video_sink_t *sink, const uint8_t *data, size_t len,
         rt_hw_interrupt_enable(level);
         (void)rt_mutex_release(sink->lock);
         if (filtered)
-            return false;
+            return PROJECTION_VIDEO_WAIT_IDR;
     }
     uint32_t alloc_start = sink_now_us();
     uint8_t *copy = malloc(len);
     if (copy == NULL)
     {
         drop_nal(sink, "allocation");
-        return false;
+        return PROJECTION_VIDEO_FATAL;
     }
     uint32_t copy_start = sink_now_us();
     memcpy(copy, data, len);
@@ -413,7 +381,7 @@ static bool enqueue_nal(video_sink_t *sink, const uint8_t *data, size_t len,
     if (rt_mutex_take(sink->lock, RT_WAITING_FOREVER) != RT_EOK)
     {
         free(copy);
-        return false;
+        return PROJECTION_VIDEO_FATAL;
     }
     uint32_t locked = sink_now_us();
     uint8_t *reclaim[SINK_QUEUE_LENGTH - 1U];
@@ -422,7 +390,7 @@ static bool enqueue_nal(video_sink_t *sink, const uint8_t *data, size_t len,
     unsigned reclaim_count = overflow ? start_queue_recovery(sink, configure, reclaim) : 0;
     bool waiting = sink->queue_wait_idr && !configure;
     if (waiting && !checked_idr)
-        idr = unit_starts_idr(data, len);
+        idr = h264_starts_idr(data, len);
     bool accepted = !waiting || idr;
     if (!accepted)
     {
@@ -465,7 +433,9 @@ static bool enqueue_nal(video_sink_t *sink, const uint8_t *data, size_t len,
         rt_kprintf("[" TAG "] input dropped reason=queue_full; prioritizing IDR\n");
     if (accepted && was_empty)
         (void)rt_sem_release(sink->wake);
-    return accepted;
+    if (accepted)
+        return PROJECTION_VIDEO_QUEUED;
+    return overflow ? PROJECTION_VIDEO_OVERFLOW : PROJECTION_VIDEO_WAIT_IDR;
 }
 
 static bool dequeue_nal(video_sink_t *sink, nal_entry_t *out)
@@ -491,24 +461,24 @@ static bool dequeue_nal(video_sink_t *sink, nal_entry_t *out)
     return available;
 }
 
-static bool video_frame_owned(bool configuration, const uint8_t *annex_b,
-                              size_t annex_b_len, uint64_t sender_time_ns,
-                              uint64_t arrival_time_us)
+static projection_video_result_t video_frame_owned(bool configuration, const uint8_t *annex_b,
+                                                   size_t annex_b_len, uint64_t timestamp_us,
+                                                   uint64_t arrival_time_us)
 {
     video_sink_t *sink = &s_sink;
     if (!sink->running || annex_b == NULL || annex_b_len == 0U)
-        return false;
+        return PROJECTION_VIDEO_FATAL;
 
-    uint32_t pts_us = (uint32_t)(sender_time_ns / 1000U);
+    uint32_t pts_us = (uint32_t)timestamp_us;
     uint32_t arrival_ms = (uint32_t)(arrival_time_us / 1000U);
     /* Keep SPS/PPS atomic: resetting for each NAL destroys the SPS before
      * decoding its PPS. MPP walks Annex-B start codes inside this packet. */
     if (configuration)
         return enqueue_nal(sink, annex_b, annex_b_len, pts_us, arrival_ms, true);
     const uint8_t *end = annex_b + annex_b_len;
-    const uint8_t *cursor = find_start_code(annex_b, end);
+    const uint8_t *cursor = h264_find_start_code(annex_b, end);
     if (cursor == NULL)
-        return false;
+        return PROJECTION_VIDEO_FATAL;
 
     return enqueue_nal(sink, cursor, (size_t)(end - cursor), pts_us, arrival_ms, false);
 }
@@ -1073,9 +1043,9 @@ static bool prepare_picture(video_sink_t *sink, const nal_entry_t *nal)
 {
     if (!sink->wait_idr)
         return true;
-    const uint8_t *start = find_start_code(nal->data, nal->data + nal->len);
+    const uint8_t *start = h264_find_start_code(nal->data, nal->data + nal->len);
     size_t available = start != NULL ? (size_t)(nal->data + nal->len - start) : 0U;
-    if (available <= 3U || !is_idr_start(start + 3U, available - 3U))
+    if (available <= 3U || !h264_is_idr_start(start + 3U, available - 3U))
     {
         ++sink->waiting_nals;
         return false;
@@ -1126,7 +1096,7 @@ static void decode_unit(video_sink_t *sink, const nal_entry_t *unit)
     {
         const uint8_t *next = NULL;
         if (!unit->configure && (size_t)(end - cursor) > 3U)
-            next = find_start_code(cursor + 3U, end);
+            next = h264_find_start_code(cursor + 3U, end);
         nal_entry_t nal = *unit;
         nal.data = (uint8_t *)cursor;
         nal.len = (size_t)((next != NULL ? next : end) - cursor);
@@ -1466,8 +1436,10 @@ int carplay_video_sink_set_display_observer(carplay_video_display_cb_t callback,
     return result;
 }
 
-int carplay_video_sink_start(uint16_t width, uint16_t height)
+int projection_video_start(uint16_t width, uint16_t height, const char *device)
 {
+    if (device)
+        return PROJECTION_EINVAL;
     if (atomic_flag_test_and_set(&s_video_lifecycle))
         return PROJECTION_ESTATE;
     video_retire_readers();
@@ -1476,7 +1448,7 @@ int carplay_video_sink_start(uint16_t width, uint16_t height)
     return result;
 }
 
-int carplay_video_sink_stop(void)
+int projection_video_stop(void)
 {
     if (atomic_flag_test_and_set(&s_video_lifecycle))
         return PROJECTION_ESTATE;
@@ -1491,21 +1463,14 @@ int carplay_video_sink_stop(void)
     return result;
 }
 
-void carplay_video_sink_frame(bool configuration, const uint8_t *annex_b,
-                              size_t length, uint64_t timestamp, void *context)
-{
-    (void)context;
-    carplay_video_sink_frame_at(configuration, annex_b, length, timestamp, projection_now_us());
-}
-
-bool carplay_video_sink_frame_at(bool configuration, const uint8_t *annex_b,
-                                 size_t length, uint64_t timestamp, uint64_t arrival_time_us)
+projection_video_result_t projection_video_submit(bool configuration, const uint8_t *annex_b,
+                                                  size_t length, uint64_t timestamp, uint64_t arrival_time_us)
 {
     if (!video_read_enter())
-        return false;
-    bool accepted = video_frame_owned(configuration, annex_b, length, timestamp, arrival_time_us);
+        return PROJECTION_VIDEO_FATAL;
+    projection_video_result_t result = video_frame_owned(configuration, annex_b, length, timestamp, arrival_time_us);
     video_read_leave();
-    return accepted;
+    return result;
 }
 
 bool carplay_video_sink_is_running(void)
@@ -1517,7 +1482,7 @@ bool carplay_video_sink_is_running(void)
     return result;
 }
 
-bool carplay_video_sink_has_presented(void)
+bool projection_video_visible(void)
 {
     if (!video_read_enter())
         return false;
@@ -1526,7 +1491,7 @@ bool carplay_video_sink_has_presented(void)
     return result;
 }
 
-bool carplay_video_sink_needs_keyframe(void)
+bool projection_video_needs_keyframe(void)
 {
     if (!video_read_enter())
         return false;
@@ -1653,7 +1618,7 @@ static int play_h264_file(const char *path)
             carry_len += got;
         }
 
-        const uint8_t *start = find_start_code(carry, carry + carry_len);
+        const uint8_t *start = h264_find_start_code(carry, carry + carry_len);
         if (start == NULL)
         {
             if (eof)

@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Luban-Lite audio worker: bounded independent RTP queues -> AAC/Opus/LPCM
+/* RT-Thread audio worker: bounded independent RTP queues -> AAC/Opus/LPCM
  * decode -> stereo mixer/resampler -> sound0. The network callback only copies
  * one authenticated payload under a bounded queue lock; all decoding and device
  * writes belong to the worker. */
-#include "audio_sink_lubanlite.h"
+#include "audio_sink_rtthread.h"
 
 #include <rtthread.h>
 #include "rtcp_rtthread.h"
@@ -21,7 +21,7 @@
 #include "audio_worker_stack.h"
 #include "audio_focus.h"
 #if defined(RTCARPLAY_MICROPHONE)
-#include "audio_input_lubanlite.h"
+#include "audio_input_rtthread.h"
 #endif
 
 #include "rtcp/rtcp.h"

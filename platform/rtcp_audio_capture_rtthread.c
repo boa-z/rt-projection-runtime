@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "rtcp_audio_capture_lubanlite.h"
+#include "rtcp_audio_capture_rtthread.h"
 #include "rtcp/rtcp.h"
 #include "rtcp_rtthread.h"
 #include <rtthread.h>

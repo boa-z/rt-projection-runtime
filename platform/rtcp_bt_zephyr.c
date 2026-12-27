@@ -22,7 +22,7 @@
  * blocks inside a stack callback, it only copies into the ring and releases
  * a semaphore.
  */
-#include "rtcp_lubanlite.h"
+#include "rtcp_board.h"
 
 #include <string.h>
 
@@ -128,7 +128,7 @@
  * the reference stack's own RFCOMM server, the one a phone connects to, is
  * registered under ...caff (iap2_uuid_srv). EIR and SDP use
  * different UUIDs for their different roles; see IAP2_LINK_UUID in
- * iap2_link_lubanlite.c.
+ * iap2_link_rtthread.c.
  *
  * HCI carries 128-bit UUIDs little-endian (LSO first).
  */

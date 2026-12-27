@@ -171,24 +171,10 @@ bool demo_audio_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *byte
 void demo_audio_set_local_volume(unsigned percent);
 void demo_audio_set_mic_muted(bool muted);
 #endif
-#ifdef CARPLAY_AIC_MPP
+#ifdef PROJECTION_LOCAL_VIDEO
+#include "projection/linux_video.h"
+int demo_video_close(void);
 int demo_video_open(const demo_options_t *options, rtcp_media_backend_t *media);
-typedef enum
-{
-    DEMO_VIDEO_QUEUED,
-    DEMO_VIDEO_DUPLICATE,
-    DEMO_VIDEO_WAIT_IDR,
-    DEMO_VIDEO_OVERFLOW,
-    DEMO_VIDEO_FATAL
-} demo_video_result_t;
-demo_video_result_t demo_video_enqueue(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp_us);
-void demo_video_source(uint64_t session, uint32_t stream);
-void demo_video_resync(int error);
-unsigned demo_video_generation(void);
-void demo_video_close(void);
-bool demo_video_needs_keyframe(void);
-bool demo_video_visible(void);
-void demo_video_session(bool live);
 #endif
 #ifdef CARPLAY_LVGL
 typedef struct

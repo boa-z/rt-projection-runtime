@@ -30,7 +30,7 @@ static unsigned test_location_requested(const iap2_session_t *);
 static bool test_send_location(iap2_session_t *, const char *, size_t, uint64_t);
 #define iap2_session_location_requested test_location_requested
 #define iap2_session_send_location test_send_location
-#include "iap2_link_lubanlite.c"
+#include "iap2_link_rtthread.c"
 
 static unsigned location_request, simulated_writes;
 static uint64_t simulated_now = 100;

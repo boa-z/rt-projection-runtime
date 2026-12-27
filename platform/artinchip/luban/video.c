@@ -1,5 +1,5 @@
 #define _DEFAULT_SOURCE
-#include "linux_demo.h"
+#include "projection/linux_video.h"
 
 #include <fcntl.h>
 #include <pthread.h>
@@ -12,9 +12,10 @@
 
 #include <video/artinchip_fb.h>
 #include "fusion_display.h"
-#include "h264_unit.h"
+#include "projection/h264.h"
 #include "mpp_decoder.h"
 #include "rtcp_linux.h"
+#include "rtcp/rtcp.h"
 
 enum
 {
@@ -30,9 +31,18 @@ typedef struct
     bool idr;
 } encoded_frame_t;
 
+typedef struct
+{
+    struct mpp_frame frame;
+    struct mpp_decoder *owner;
+} scanout_t;
+
 static struct
 {
     int fd;
+    /* Transfer outstanding display references to stop() after worker exit. */
+    struct mpp_decoder *retained_decoder;
+    scanout_t held, pending;
     uint16_t width, height;
     pthread_t thread;
     pthread_mutex_t mutex;
@@ -79,7 +89,7 @@ static void reset_decoder(const char *reason, int result)
     pthread_cond_signal(&video.ready);
 }
 
-void demo_video_source(uint64_t session, uint32_t stream)
+void projection_video_source(uint64_t session, uint32_t stream)
 {
     pthread_mutex_lock(&video.mutex);
     video.session = session;
@@ -87,7 +97,7 @@ void demo_video_source(uint64_t session, uint32_t stream)
     pthread_mutex_unlock(&video.mutex);
 }
 
-unsigned demo_video_generation(void)
+unsigned projection_video_generation(void)
 {
     pthread_mutex_lock(&video.mutex);
     unsigned generation = video.generation;
@@ -95,7 +105,7 @@ unsigned demo_video_generation(void)
     return generation;
 }
 
-void demo_video_resync(int error)
+void projection_video_resync(int error)
 {
     pthread_mutex_lock(&video.mutex);
     report("video-ipc-disconnect", error, ++video.disconnects);
@@ -103,20 +113,21 @@ void demo_video_resync(int error)
     pthread_mutex_unlock(&video.mutex);
 }
 
-demo_video_result_t demo_video_enqueue(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp_us)
+projection_video_result_t projection_video_submit(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp_us, uint64_t arrival_us)
 {
+    (void)arrival_us;
     if (!bytes || !size || !video.running || timestamp_us > INT64_MAX || (configuration && size > CONFIG_CAP))
-        return DEMO_VIDEO_FATAL;
-    demo_video_result_t result = DEMO_VIDEO_QUEUED;
+        return PROJECTION_VIDEO_FATAL;
+    projection_video_result_t result = PROJECTION_VIDEO_QUEUED;
     pthread_mutex_lock(&video.mutex);
     if (video.failed)
-        result = DEMO_VIDEO_FATAL;
+        result = PROJECTION_VIDEO_FATAL;
     else if (configuration)
     {
         if (video.config_size == size && !memcmp(video.config, bytes, size))
         {
             ++video.duplicates;
-            result = DEMO_VIDEO_DUPLICATE;
+            result = PROJECTION_VIDEO_DUPLICATE;
         }
         else
         {
@@ -132,7 +143,7 @@ demo_video_result_t demo_video_enqueue(bool configuration, const uint8_t *bytes,
         {
             report(size > FRAME_CAP ? "oversize" : "queue-overflow", 0, ++video.overflows);
             discard_queue();
-            result = DEMO_VIDEO_OVERFLOW;
+            result = PROJECTION_VIDEO_OVERFLOW;
         }
         if ((!video.waiting_idr || idr) && size <= FRAME_CAP && video.config_size)
         {
@@ -145,29 +156,18 @@ demo_video_result_t demo_video_enqueue(bool configuration, const uint8_t *bytes,
             ++video.count;
             video.waiting_idr = false;
             atomic_store(&video.needs_keyframe, false);
-            result = DEMO_VIDEO_QUEUED;
+            result = PROJECTION_VIDEO_QUEUED;
             pthread_cond_signal(&video.ready);
         }
         else
         {
             ++video.skipped;
-            if (result != DEMO_VIDEO_OVERFLOW)
-                result = DEMO_VIDEO_WAIT_IDR;
+            if (result != PROJECTION_VIDEO_OVERFLOW)
+                result = PROJECTION_VIDEO_WAIT_IDR;
         }
     }
     pthread_mutex_unlock(&video.mutex);
     return result;
-}
-
-static int packet_in(rtcp_video_message_type_t type, uint8_t *bytes, size_t size,
-                     size_t prefix, uint64_t timestamp, uint64_t arrival, void *context)
-{
-    (void)prefix;
-    (void)arrival;
-    (void)context;
-    return demo_video_enqueue(type == RTCP_VIDEO_CONFIG_H264, bytes, size, timestamp / 1000) == DEMO_VIDEO_FATAL
-               ? RTCP_EINVAL
-               : RTCP_OK;
 }
 
 static struct mpp_decoder *open_decoder(void)
@@ -228,12 +228,6 @@ static void remove_buffers(struct mpp_frame *frame, unsigned planes)
         ioctl(video.fd, AICFB_RM_DMABUF, &buffer);
     }
 }
-
-typedef struct
-{
-    struct mpp_frame frame;
-    struct mpp_decoder *owner;
-} scanout_t;
 
 static int retire(scanout_t *held, struct mpp_decoder *decoder)
 {
@@ -354,6 +348,16 @@ static int decode_packet(struct mpp_decoder *decoder, scanout_t *held, scanout_t
     return DEC_NO_EMPTY_FRAME;
 }
 
+static bool release_retained(void)
+{
+    if (!release_output(video.retained_decoder, &video.held, &video.pending))
+        return false;
+    if (video.retained_decoder)
+        mpp_decoder_destory(video.retained_decoder);
+    video.retained_decoder = NULL;
+    return true;
+}
+
 static void *decode(void *context)
 {
     struct mpp_decoder *decoder = context;
@@ -427,9 +431,10 @@ static void *decode(void *context)
             pthread_mutex_unlock(&video.mutex);
         }
     }
-    bool released = release_output(decoder, &held, &pending);
-    if (decoder && released)
-        mpp_decoder_destory(decoder);
+    video.retained_decoder = decoder;
+    video.held = held;
+    video.pending = pending;
+    bool released = release_retained();
     pthread_mutex_lock(&video.mutex);
     video.failed = !video.stopping || !released;
     if (video.failed)
@@ -440,7 +445,7 @@ static void *decode(void *context)
     return NULL;
 }
 
-int demo_video_open(const demo_options_t *options, rtcp_media_backend_t *media)
+int projection_video_start(uint16_t width, uint16_t height, const char *device)
 {
     if (video.running || video.failed)
         return RTCP_EIO;
@@ -448,17 +453,21 @@ int demo_video_open(const demo_options_t *options, rtcp_media_backend_t *media)
     video.config_size = video.count = video.first = 0;
     video.retry_at = 0;
     atomic_store(&video.needs_keyframe, false);
-    video.fd = open(options->framebuffer, O_RDWR | O_CLOEXEC);
+    video.fd = open(device ? device : "/dev/fb0", O_RDWR | O_CLOEXEC);
     if (video.fd < 0)
         return RTCP_EIO;
     struct mpp_decoder *decoder = open_decoder();
     if (!decoder)
+    {
+        projection_video_stop();
         return RTCP_EIO;
-    video.width = options->width;
-    video.height = options->height;
+    }
+    video.width = width;
+    video.height = height;
     if (carplay_fusion_init(video.width, video.height) != RTCP_OK)
     {
         mpp_decoder_destory(decoder);
+        projection_video_stop();
         return RTCP_ENOTSUP;
     }
     carplay_fusion_set_mode(CARPLAY_FULLSCREEN);
@@ -470,20 +479,21 @@ int demo_video_open(const demo_options_t *options, rtcp_media_backend_t *media)
         if (!video.frames[index].bytes)
         {
             mpp_decoder_destory(decoder);
+            projection_video_stop();
             return RTCP_ENOMEM;
         }
     }
     if (pthread_create(&video.thread, NULL, decode, decoder) != 0)
     {
         mpp_decoder_destory(decoder);
+        projection_video_stop();
         return RTCP_EIO;
     }
     video.running = true;
-    media->on_video = packet_in;
     return RTCP_OK;
 }
 
-void demo_video_session(bool live)
+void projection_video_session(bool live)
 {
     if (!video.running || video.streaming == live)
         return;
@@ -502,7 +512,7 @@ void demo_video_session(bool live)
     }
 }
 
-bool demo_video_needs_keyframe(void)
+bool projection_video_needs_keyframe(void)
 {
     if (!atomic_load(&video.needs_keyframe))
         return false;
@@ -513,12 +523,12 @@ bool demo_video_needs_keyframe(void)
     return true;
 }
 
-bool demo_video_visible(void)
+bool projection_video_visible(void)
 {
     return atomic_load(&video.visible);
 }
 
-void demo_video_close(void)
+int projection_video_stop(void)
 {
     if (video.running)
     {
@@ -526,9 +536,13 @@ void demo_video_close(void)
         video.stopping = true;
         pthread_cond_signal(&video.ready);
         pthread_mutex_unlock(&video.mutex);
-        pthread_join(video.thread, NULL);
+        if (pthread_join(video.thread, NULL) != 0)
+            return RTCP_EIO;
         video.running = false;
     }
+    if (!release_retained())
+        return RTCP_EIO;
+    video.failed = false;
     for (unsigned index = 0; index < FRAME_COUNT; ++index)
     {
         free(video.frames[index].bytes);
@@ -537,4 +551,12 @@ void demo_video_close(void)
     if (video.fd >= 0)
         close(video.fd);
     video.fd = -1;
+    atomic_store(&video.visible, false);
+    atomic_store(&video.needs_keyframe, false);
+    return RTCP_OK;
+}
+
+void projection_video_focus(bool focused)
+{
+    carplay_fusion_set_projection_hidden(!focused);
 }

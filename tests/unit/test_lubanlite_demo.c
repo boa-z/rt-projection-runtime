@@ -6,8 +6,8 @@
 #error "Define RTCP_CONNECTION_SOURCE to the host application connection manager"
 #endif
 #include RTCP_CONNECTION_SOURCE
-#include "launcher_touch_lubanlite.h"
-#include "touch_panel_lubanlite.h"
+#include "launcher_touch_lvgl.h"
+#include "touch_panel_rtthread.h"
 #include "lvgl.h"
 #include "rtcp/input.h"
 

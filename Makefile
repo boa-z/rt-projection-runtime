@@ -23,7 +23,7 @@ PORT_LINUX_LIB := $(RTCP_BUILD)/librtcp_port_linux.a
 MBEDTLS_LIB := $(RTCP_BUILD)/mbedtls/libmbedcrypto.a
 AUDIO_LIBS := $(RTCP_BUILD)/audio-deps/librtcp_faad.a $(RTCP_BUILD)/audio-deps/librtcp_opus.a $(RTCP_BUILD)/audio-deps/librtcp_speexdsp.a
 LDLIBS := $(AUDIO_LIBS) -lm
-CPPFLAGS += $(addprefix -I$(RTCP_ROOT)/,include core core/mfi core/iap2/include core/airplay/include core/crypto/include core/media/include core/input/include core/discovery/include core/usb/include core/audio/include port/rtthread/include third_party/ed25519 port/linux/include third_party/mbedtls/include config) -Iapp -Iplatform
+CPPFLAGS += -Iinclude $(addprefix -I$(RTCP_ROOT)/,include core core/mfi core/iap2/include core/airplay/include core/crypto/include core/media/include core/input/include core/discovery/include core/usb/include core/audio/include port/rtthread/include third_party/ed25519 port/linux/include third_party/mbedtls/include config) -Iapp -Iplatform
 CPPFLAGS += -DRTCP_AUDIO_CODECS -DMBEDTLS_CONFIG_FILE='"mbedtls_rtcp_host.h"'
 BOARD_BINS := $(addprefix $(BUILD)/,test_audio_capture test_audio_input test_audio_input_aec test_audio_sink test_pairing_files test_rtthread_app)
 export SDK_ROOT RTCP_ROOT RTCP_BUILD IPHETH_ROOT
@@ -135,7 +135,7 @@ check-vehicle-protocol-demo: $(BUILD)/test_rtthread_app
 check-fusion-display: | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -DRTCARPLAY_SINGLE_SCREEN_FUSION -Itests/support/lubanlite_video -Iui \
 	  -I$(SDK_ROOT)/packages/artinchip/mpp/include -I$(SDK_ROOT)/bsp/artinchip/include/uapi \
-	  tests/unit/test_fusion_display.c app/fusion_display.c ui/video_layer_policy.c \
+	  tests/unit/test_fusion_display.c app/fusion_display.c platform/artinchip/lubanlite/video_layer_policy.c \
 	  $(RTCP_ROOT)/core/media/display.c -o $(BUILD)/test_fusion_display
 	$(BUILD)/test_fusion_display
 
@@ -165,7 +165,7 @@ check-lubanlite-video: check-fusion-display
 	$(BUILD)/test_lubanlite_video_fusion queue
 	$(CC) $(CFLAGS) $(CPPFLAGS) -Itests/support/lubanlite_video \
 	  -I$(SDK_ROOT)/bsp/artinchip/include/uapi \
-	  tests/test_video_layer_policy.c \
+	  -Iui tests/test_video_layer_policy.c \
 	  -o $(BUILD)/test_host_video_policy
 	$(BUILD)/test_host_video_policy
 
@@ -208,7 +208,7 @@ check-lubanlite-demo:
 	  -Itests/support/lubanlite_demo -Iplatform \
 	  -I$(LVGL_ROOT) \
 	  -DRTCP_CONNECTION_SOURCE='"$(abspath app/connection_manager.c)"' \
-	  -ffunction-sections -fdata-sections tests/unit/test_lubanlite_demo.c $(PAIRING_SOURCES) app/connection_retry.c platform/launcher_touch_lubanlite.c \
+	  -ffunction-sections -fdata-sections tests/unit/test_lubanlite_demo.c $(PAIRING_SOURCES) app/connection_retry.c platform/launcher_touch_lvgl.c \
 	  -Wl,--gc-sections -o $(BUILD)/test_lubanlite_demo
 	$(BUILD)/test_lubanlite_demo
 
@@ -247,16 +247,16 @@ check-wired-trace:
 	python3 tests/run_wired_trace.py
 
 # Actual board sink with a pthread-backed RT-Thread/device seam.
-$(BUILD)/test_audio_capture: tests/unit/test_audio_capture.c platform/rtcp_audio_capture_lubanlite.c | $(BUILD)
+$(BUILD)/test_audio_capture: tests/unit/test_audio_capture.c platform/rtcp_audio_capture_rtthread.c | $(BUILD)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -Itests/support/lubanlite_audio -o $@ $<
 
-$(BUILD)/test_audio_sink: tests/unit/test_audio_sink.c platform/audio_sink_lubanlite.c tests/support/lubanlite_audio/rtthread_host.c $(LIB) $(MBEDTLS_LIB)
+$(BUILD)/test_audio_sink: tests/unit/test_audio_sink.c platform/audio_sink_rtthread.c tests/support/lubanlite_audio/rtthread_host.c $(LIB) $(MBEDTLS_LIB)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -DRTCARPLAY_MICROPHONE -Itests/support/lubanlite_audio -o $@ $< tests/support/lubanlite_audio/rtthread_host.c $(LIB) $(MBEDTLS_LIB) $(LDLIBS) -lpthread
 
-$(BUILD)/test_audio_input: tests/unit/test_audio_input.c platform/audio_input_lubanlite.c tests/support/lubanlite_audio/rtthread_host.c $(LIB) $(PORT_LINUX_LIB) $(MBEDTLS_LIB)
+$(BUILD)/test_audio_input: tests/unit/test_audio_input.c platform/audio_input_rtthread.c tests/support/lubanlite_audio/rtthread_host.c $(LIB) $(PORT_LINUX_LIB) $(MBEDTLS_LIB)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -DPROJECTION_RTTHREAD_AA_TCP -Itests/support/lubanlite_audio -Iplatform -o $@ $< tests/support/lubanlite_audio/rtthread_host.c $(LIB) $(PORT_LINUX_LIB) $(MBEDTLS_LIB) $(LDLIBS) -lpthread
 
-$(BUILD)/test_audio_input_aec: tests/unit/test_audio_input.c platform/audio_input_lubanlite.c platform/audio_echo_reference.h tests/support/lubanlite_audio/rtthread_host.c $(LIB) $(PORT_LINUX_LIB) $(MBEDTLS_LIB)
+$(BUILD)/test_audio_input_aec: tests/unit/test_audio_input.c platform/audio_input_rtthread.c platform/audio_echo_reference.h tests/support/lubanlite_audio/rtthread_host.c $(LIB) $(PORT_LINUX_LIB) $(MBEDTLS_LIB)
 	$(CC) $(CFLAGS) $(CPPFLAGS) -DRTCARPLAY_MIC_AEC -DRTCARPLAY_MIC_AEC_DELAY_MS=0 -Itests/support/lubanlite_audio -Iplatform -o $@ $< tests/support/lubanlite_audio/rtthread_host.c $(LIB) $(PORT_LINUX_LIB) $(MBEDTLS_LIB) $(LDLIBS) -lpthread
 
 

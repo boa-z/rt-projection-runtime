@@ -1,15 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <rtthread.h>
-#include "launcher_touch_lubanlite.h"
+#include "launcher_touch_lvgl.h"
 #include "carplay_app.h"
 #include "connection_manager.h"
-#include "touch_panel_lubanlite.h"
+#include "touch_panel_rtthread.h"
 #include "../ui/video_layer_policy.h"
-#include "video_sink_lubanlite.h"
+#include "video_sink_rtthread.h"
 #include "rtcp/input.h"
 #include "lvgl.h"
 #if defined(PROJECTION_RTTHREAD_AA_TCP)
-#include "androidauto_tcp_lubanlite.h"
+#include "androidauto_tcp_rtthread.h"
 #endif
 
 typedef struct

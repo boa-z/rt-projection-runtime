@@ -11,15 +11,23 @@ config PROJECTION_CARPLAY
       Disable for independent Android Auto TCP video or a custom receiver.
       The reference LVGL launcher requires this integration.
 
+config PROJECTION_EXTERNAL_VIDEO
+    bool "Use a host-provided video backend"
+    default n
+    help
+      Link the host implementation of projection/video.h in your application.
+      CarPlay hosts also provide the RT-Thread observer and diagnostic hooks
+      in platform/video_sink_rtthread.h. The default backend uses AIC MPP/DE.
+
 config PROJECTION_RTTHREAD_AA_TCP
     bool "Android Auto TCP video receiver (MSH, experimental)"
     depends on RTAA_PORT_LWIP_SOCKET && RT_USING_FINSH && RT_USING_DFS && AIC_CE_DRV
-    depends on LPKG_MPP && AIC_MPP_H264_DEC_ENABLE && AIC_DE_DRV
+    depends on PROJECTION_EXTERNAL_VIDEO || (LPKG_MPP && AIC_MPP_H264_DEC_ENABLE && AIC_DE_DRV)
     depends on !PROJECTION_CARPLAY || (RTCARPLAY_AUTO_CONNECT && RTCARPLAY_VIDEO)
     default n
     help
       Use an explicitly selected, already reachable head-unit server, pinned
-      peer certificate and the shared ArtInChip MPP/DE video backend. Start
+      peer certificate and the selected projection video backend. Start
       and stop with aa_video. Bluetooth/Wi-Fi setup is external to this mode.
 
 config PROJECTION_RTTHREAD_AA_USB
@@ -210,15 +218,11 @@ config RTCARPLAY_ROTATION
 config RTCARPLAY_VIDEO
     bool "Decode and display the AirPlay screen stream"
     default y
-    depends on LPKG_MPP && AIC_MPP_H264_DEC_ENABLE && AIC_DE_DRV
+    depends on PROJECTION_EXTERNAL_VIDEO || (LPKG_MPP && AIC_MPP_H264_DEC_ENABLE && AIC_DE_DRV)
     help
-      Feed the Screen stream to the SDK MPP H.264 decoder (VE) and present
-      the frames through the "aicfb" video layer.  This takes over the video
-      layer and dims the UI layer while the receiver runs.
-
-      Disable to keep the receiver headless (the application then only
-      counts screen frames).  Requires the VE (video engine) and DE (display
-      engine) drivers.
+      Feed the Screen stream to the selected projection backend. By default
+      this uses the SDK MPP H.264 decoder and the aicfb video layer. Disable
+      for a headless receiver that only counts screen frames.
 
 config RTCARPLAY_AUDIO
     bool "Play the AirPlay audio stream"

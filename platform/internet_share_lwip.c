@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Network policy belongs to the host, never to the portable Receiver SDK. */
 #include <rtthread.h>
-#include "internet_share_lubanlite.h"
+#include "internet_share_lwip.h"
 #include <wlan_mgnt.h>
 #include <netif/ethernetif.h>
 #include <lwip/tcpip.h>

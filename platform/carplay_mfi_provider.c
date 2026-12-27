@@ -3,7 +3,7 @@
 
 #include "carplay_mfi_provider.h"
 #include "rtcp/rtcp.h"
-#include "rtcp_lubanlite.h"
+#include "rtcp_board.h"
 
 #if defined(RTCARPLAY_DEMO_MFI_SOFTWARE) || defined(RTCARPLAY_DEMO_MFI_EXTERNAL)
 static struct rt_mutex s_lock;

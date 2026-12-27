@@ -1,7 +1,7 @@
 #define _GNU_SOURCE
 #define CARPLAY_WIRE_ONLY
 #include "service_ipc.h"
-#include "h264_unit.h"
+#include "projection/h264.h"
 
 #include <errno.h>
 #include <stdio.h>

@@ -4,7 +4,7 @@
 #include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
-#include "../ui/video_layer_policy.c"
+#include "../platform/artinchip/lubanlite/video_layer_policy.c"
 
 static unsigned reads, writes;
 static bool missing, fail_read, fail_write;

@@ -2,7 +2,7 @@
 /* Local media volume for the D213 speaker path: the board codec's mixer gain.
  * The AirPlay SET_PARAMETER volume is a separate remote control and is not
  * overwritten here. */
-#include "audio_volume_lubanlite.h"
+#include "audio_volume_rtthread.h"
 
 #if defined(RT_USING_AUDIO)
 #include <rtthread.h>

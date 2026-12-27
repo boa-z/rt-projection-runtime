@@ -10,7 +10,7 @@
 #include "airplay_audio_sender.h"
 static int test_sender_create(const airplay_audio_sender_config_t *, airplay_audio_sender_t **);
 #define airplay_audio_sender_create test_sender_create
-#include "../../platform/audio_input_lubanlite.c"
+#include "../../platform/audio_input_rtthread.c"
 #undef airplay_audio_sender_create
 extern int host_rtthread_fail_start;
 extern atomic_bool host_rtthread_hold_entry;

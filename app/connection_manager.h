@@ -3,7 +3,7 @@
 #define CARPLAY_CONNECTION_MANAGER_H
 #include <stdbool.h>
 #include <stdint.h>
-#include "rtcp_lubanlite.h"
+#include "rtcp_board.h"
 #include "pairing_manager.h"
 #if defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
 #include "fusion_display.h"

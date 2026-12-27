@@ -4,10 +4,11 @@
 #include <stdarg.h>
 #include <stdio.h>
 #ifndef VIDEO_SINK_SOURCE
-#define VIDEO_SINK_SOURCE "../../platform/video_sink_lubanlite.c"
+#define VIDEO_SINK_SOURCE "../../platform/artinchip/lubanlite/video.c"
 #endif
 #define RTCARPLAY_SDK_INTEGRATION
 #include VIDEO_SINK_SOURCE
+#include "../../platform/video_sink_rtthread.c"
 
 static unsigned slots, decoded, destroyed, delays;
 static unsigned frame_width, frame_height;
@@ -195,7 +196,7 @@ int mpp_decoder_put_packet(struct mpp_decoder *d, struct mpp_packet *p)
     (void)d;
     assert(slots < 2);
     ++slots;
-    const uint8_t *start = find_start_code(p->data, (uint8_t *)p->data + p->size);
+    const uint8_t *start = h264_find_start_code(p->data, (uint8_t *)p->data + p->size);
     packet_type = start != NULL ? start[3] & 31U : 0U;
     if (packet_type == 5U)
         idr_packet_pts = p->pts;

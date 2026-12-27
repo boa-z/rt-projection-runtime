@@ -5,10 +5,7 @@
 #include <stdint.h>
 #include "rtcp/display.h"
 
-enum
-{
-    PROJECTION_TOUCH_CONTACTS = 5
-};
+#include "projection_touch.h"
 
 typedef enum
 {

@@ -1,6 +1,6 @@
-# rt-projection-runtime
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-[简体中文](README.zh-CN.md)
+# rt-projection-runtime
 
 Run CarPlay and Android Auto receivers on Linux or integrate the D213 Luban-Lite RT-Thread backends into your own application. The [reference HMI](https://github.com/boa-z/rt-carplay-demo) consumes this repository. The protocol SDKs remain separate dependencies.
 
@@ -12,7 +12,7 @@ Run CarPlay and Android Auto receivers on Linux or integrate the D213 Luban-Lite
 | Android Auto | PROJECTION_CARPLAY=OFF, PROJECTION_ANDROIDAUTO=ON | PROJECTION_CARPLAY=n, LPKG_USING_RT_ANDROIDAUTO=y, PROJECTION_RTTHREAD_AA_TCP=y |
 | Both | Enable both protocols | Enable both SDKs, RTCARPLAY_AUTO_CONNECT, RTCARPLAY_VIDEO and PROJECTION_RTTHREAD_AA_TCP |
 
-For Android Auto alone set RTAA_ROOT and RTAA_MBEDTLS_SOURCE on Linux. The headless service needs only the Android Auto SDK and TLS. Local ALSA, MPP and LVGL use shared media code from RTCP_ROOT. On RT-Thread use the sample entry point with MPP, H.264, display, CE, DFS, lwIP and FinSH enabled. Enable PROJECTION_RTTHREAD_AA_USB for CherryUSB AOA. Provide device credentials and trust policy under /data/androidauto. Use aa_video start IPV4 PORT or aa_video usb BUS HUB PORT, then aa_video stop. Standalone RT-Thread supports TCP and USB video. The current wireless bootstrap, sound, touch and reference launcher depend on the combined integration.
+For Android Auto alone set RTAA_ROOT and RTAA_MBEDTLS_SOURCE on Linux. The headless service needs only the Android Auto SDK and TLS. Local ALSA, MPP and LVGL use shared media code from RTCP_ROOT. On RT-Thread use the default sample entry point with MPP, H.264, display, CE, DFS, lwIP and FinSH enabled. Enable PROJECTION_RTTHREAD_AA_USB for CherryUSB AOA. Provide device credentials and trust policy under /data/androidauto. Use aa_video start IPV4 PORT or aa_video usb BUS HUB PORT, then aa_video stop. Standalone RT-Thread supports TCP and USB video. The current wireless bootstrap, sound, touch and reference launcher depend on the combined integration.
 
 ## Other receivers
 
@@ -20,6 +20,23 @@ Each provider owns its protocol, authentication, transport and teardown. Acquire
 
 - Linux consumes additional CMake projects through PROJECTION_PROVIDER_DIRS (semicolon-separated paths). Both built-ins can be OFF. Link projection::owner directly or import it with find_package(projection-owner CONFIG REQUIRED). Use [projection_linux_acquire](include/projection/linux_owner.h) with PROJECTION_DEFAULT_DIRECTORY for the default services. Close the returned descriptor on shutdown. Use the same private directory across providers for a custom seat.
 - RT-Thread adds the provider sources in the host SConscript. Use [projection_owner_acquire](include/projection/rtthread_owner.h) on a worker and check for a nonzero token. Release it once using projection_owner_release. The automatic CarPlay manager suspends discovery during this interval. The Android Auto worker uses this same API. With automatic connection disabled the host coordinates manual CarPlay sessions.
+
+## Platform dependencies and video backends
+
+| Code | Port requirements |
+| --- | --- |
+| include/projection/video.h and h264.h | Standard C types, Annex-B prefixes and first VCL slice IDR detection shared by all receivers |
+| platform/*_rtthread and app/iap2_link_rtthread | RT-Thread threads, devices and clocks. Audio defaults to sound0 and dmic0. Touch uses RT_TOUCH. Protocol adapters need their SDKs |
+| platform/*_lwip, *_cherryusb, *_zephyr and *_lvgl | lwIP, CherryUSB, Zephyr Classic and LVGL respectively. Check NAPT, USB configuration selection and DMA, bond storage and touch routing |
+| platform/*_lubanlite | CE TRNG, PWM3 backlight, D213 GPAI keys, Realtek/AIC8800 SoftAP extensions and I²C MFi delays via aic_osal |
+| platform/linux | POSIX services and IPC with optional BlueZ, libusb and ALSA. video_adapter.c adapts protocol callbacks and timestamps |
+| platform/artinchip/lubanlite | RT-Thread MPP, aicfb, DE vertical sync and launcher layer policy |
+| platform/artinchip/luban | Linux MPP, DMA-BUF, aicfb ioctls and vertical sync. Layout and clock still use RTCP_ROOT media and Linux sources |
+
+After acquiring display ownership, call [projection_video_start](include/projection/video.h). Pass one Annex-B access unit or an atomic SPS/PPS configuration to projection_video_submit. Sender and monotonic arrival timestamps use microseconds. The backend copies retained input before returning. Keep receiving after overflow or while waiting for IDR. Check projection_video_needs_keyframe for recovery and projection_video_visible for first presentation. Quiesce producers before projection_video_stop. Retain ownership and retry a failed stop so scanout buffers stay valid.
+
+- Linux selects Luban with CARPLAY_AIC_MPP=ON. To replace it, turn this option off and set -DPROJECTION_VIDEO_SOURCE=/absolute/path/video.c. Implement the common functions and [Linux session hooks](include/projection/linux_video.h). New receivers can link projection::video in source builds. The external backend controls layers and focus. The reference launcher maps touch to an aspect-fit fullscreen viewport.
+- RT-Thread defaults to Luban-Lite. Set PROJECTION_EXTERNAL_VIDEO=y and add your implementation to the host SConscript to remove the MPP, DE and hardware H.264 requirements. CarPlay also uses [diagnostic and observer hooks](platform/video_sink_rtthread.h). The reference launcher needs the [layer policy](ui/video_layer_policy.h). Configure CE entropy, wireless drivers and board devices separately. When disabling MPP, check the SDK AIC_DISPLAY_TEST and the wireless driver RT_USING_POSIX_CLOCK dependency.
 
 ## Linux HMI
 
@@ -43,7 +60,7 @@ cmake --build build/linux --parallel
 ctest --test-dir build/linux --output-on-failure
 ~~~
 
-Enable PROJECTION_ANDROIDAUTO and supply RTAA_ROOT for [rt-androidauto](https://github.com/boa-z/rt-androidauto) to build androidautod. Select CARPLAY_USB, CARPLAY_BLUEZ and CARPLAY_ALSA for the device. PROJECTION_INSTALLED_SDK still needs matching RTCP_ROOT internal headers. The Luban framebuffer and MPP renderer lives in platform/linux/video.c and is compiled into the display owner by the HMI.
+Enable PROJECTION_ANDROIDAUTO and supply RTAA_ROOT for [rt-androidauto](https://github.com/boa-z/rt-androidauto) to build androidautod. Select CARPLAY_USB, CARPLAY_BLUEZ and CARPLAY_ALSA for the device. PROJECTION_INSTALLED_SDK still needs matching RTCP_ROOT internal headers. The Luban framebuffer and MPP renderer lives in platform/artinchip/luban/video.c and is compiled into the display owner by the HMI.
 
 ## Luban-Lite RT-Thread
 

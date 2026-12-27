@@ -1,6 +1,6 @@
-# rt-projection-runtime
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-[English](README.md)
+# rt-projection-runtime
 
 提供 Linux 投屏服务、HMI 客户端和 D213 Luban-Lite RT-Thread 适配。自有应用可以直接依赖本仓库。[参考界面](https://github.com/boa-z/rt-carplay-demo)与协议 SDK 各自独立维护。
 
@@ -12,7 +12,7 @@
 | Android Auto | PROJECTION_CARPLAY=OFF，PROJECTION_ANDROIDAUTO=ON | PROJECTION_CARPLAY=n，LPKG_USING_RT_ANDROIDAUTO=y，PROJECTION_RTTHREAD_AA_TCP=y |
 | 双协议 | 两个协议同时开启 | 启用两个 SDK、RTCARPLAY_AUTO_CONNECT、RTCARPLAY_VIDEO 和 PROJECTION_RTTHREAD_AA_TCP |
 
-Linux 单独使用 Android Auto 时指定 RTAA_ROOT 和 RTAA_MBEDTLS_SOURCE。无界面服务只依赖 Android Auto SDK 和 TLS。本地 ALSA、MPP 和 LVGL 后端复用 RTCP_ROOT 中的媒体代码。RT-Thread 示例需启用 MPP、H.264、显示、CE、DFS、lwIP、FinSH，使用 CherryUSB AOA 时再启用 PROJECTION_RTTHREAD_AA_USB。将设备凭据和信任策略放入 /data/androidauto。使用 aa_video start IPV4 PORT 或 aa_video usb BUS HUB PORT 启动，使用 aa_video stop 停止。RT-Thread 独立模式支持 TCP 和 USB 视频。当前无线引导、音频、触摸和参考启动器依赖双协议集成。
+Linux 单独使用 Android Auto 时指定 RTAA_ROOT 和 RTAA_MBEDTLS_SOURCE。无界面服务只依赖 Android Auto SDK 和 TLS。本地 ALSA、MPP 和 LVGL 后端复用 RTCP_ROOT 中的媒体代码。RT-Thread 默认示例需启用 MPP、H.264、显示、CE、DFS、lwIP、FinSH，使用 CherryUSB AOA 时再启用 PROJECTION_RTTHREAD_AA_USB。将设备凭据和信任策略放入 /data/androidauto。使用 aa_video start IPV4 PORT 或 aa_video usb BUS HUB PORT 启动，使用 aa_video stop 停止。RT-Thread 独立模式支持 TCP 和 USB 视频。当前无线引导、音频、触摸和参考启动器依赖双协议集成。
 
 ## 其他互联与投屏协议
 
@@ -20,6 +20,23 @@ Linux 单独使用 Android Auto 时指定 RTAA_ROOT 和 RTAA_MBEDTLS_SOURCE。�
 
 - Linux 通过 PROJECTION_PROVIDER_DIRS 指定额外的 CMake 项目目录，多个路径用分号分隔。可以关闭两个内置协议。直接链接 projection::owner 或通过 find_package(projection-owner CONFIG REQUIRED) 导入。调用 [projection_linux_acquire](include/projection/linux_owner.h) 并传入 PROJECTION_DEFAULT_DIRECTORY，与默认服务互斥。退出时关闭返回的文件描述符。自定义座舱中各服务应使用相同的私有目录。
 - RT-Thread 在应用 SConscript 加入新协议的源文件。工作线程调用 [projection_owner_acquire](include/projection/rtthread_owner.h)，取得非零令牌后开始使用，结束时调用 projection_owner_release 归还令牌。期间 CarPlay 自动连接管理器暂停发现。Android Auto 工作线程也使用此接口。关闭自动连接后，应用自行协调手动启动的 CarPlay 会话。
+
+## 平台依赖与视频后端
+
+| 代码 | 移植时需要提供的能力 |
+| --- | --- |
+| include/projection/video.h、h264.h | 标准 C 类型、Annex-B 起始码和首个 VCL 切片的 IDR 判断。CarPlay、Android Auto 和自定义接收器共用 |
+| platform/*_rtthread、app/iap2_link_rtthread | RT-Thread 线程、设备和时钟。音频默认 sound0、dmic0，触摸使用 RT_TOUCH。协议适配仍需相应 SDK |
+| platform/*_lwip、*_cherryusb、*_zephyr、*_lvgl | 分别依赖 lwIP、CherryUSB、Zephyr Classic 和 LVGL。移植时核对 NAPT、USB 选配与 DMA、蓝牙持久化和触摸路由 |
+| platform/*_lubanlite | CE TRNG、PWM3 背光、D213 GPAI 按键、Realtek/AIC8800 的 SoftAP 扩展，以及使用 aic_osal 延时的 I²C MFi 适配 |
+| platform/linux | POSIX 服务与 IPC，按需使用 BlueZ、libusb、ALSA。video_adapter.c 转换协议回调和时间单位 |
+| platform/artinchip/lubanlite | RT-Thread 上的 MPP、aicfb、DE 垂直同步及启动器图层策略 |
+| platform/artinchip/luban | Linux MPP、DMA-BUF、aicfb ioctl 和垂直同步。布局与时钟仍复用 RTCP_ROOT 的媒体和 Linux 代码 |
+
+接收器取得显示权后调用 [projection_video_start](include/projection/video.h)，向 projection_video_submit 传入完整 Annex-B 访问单元或成组的 SPS/PPS。发送时间和本地到达时间均用微秒，后端在返回前复制需要保留的数据。等待 IDR 或队列溢出时继续接收，按 projection_video_needs_keyframe 请求恢复。以 projection_video_visible 判断首帧显示。停止生产后调用 projection_video_stop，失败时保留所有权并重试，避免提前回收显示中的帧。
+
+- Linux 使用 CARPLAY_AIC_MPP=ON 选择 Luban。替换时关闭该开关并设置 -DPROJECTION_VIDEO_SOURCE=/absolute/path/video.c，实现公共接口和 [Linux 会话接口](include/projection/linux_video.h)。新协议可在源码构建中链接 projection::video。外部后端自行管理图层和焦点，参考启动器按全屏等比缩放映射触摸。
+- RT-Thread 默认使用 Luban-Lite。在宿主 SConscript 加入实现并设置 PROJECTION_EXTERNAL_VIDEO=y 可移除 MPP、DE 和 H.264 硬件解码依赖。CarPlay 还使用 [诊断与显示观察接口](platform/video_sink_rtthread.h)，参考启动器还需 [图层策略](ui/video_layer_policy.h)。CE 熵源、无线驱动和板级外设独立配置。关闭 MPP 时检查 SDK 的 AIC_DISPLAY_TEST 及无线驱动的 RT_USING_POSIX_CLOCK 依赖。
 
 ## Linux HMI
 
@@ -43,7 +60,7 @@ cmake --build build/linux --parallel
 ctest --test-dir build/linux --output-on-failure
 ~~~
 
-启用 PROJECTION_ANDROIDAUTO 并设置 [rt-androidauto](https://github.com/boa-z/rt-androidauto) 的 RTAA_ROOT 可构建 androidautod。按设备选择 CARPLAY_USB、CARPLAY_BLUEZ 和 CARPLAY_ALSA。启用 PROJECTION_INSTALLED_SDK 时仍需匹配的 RTCP_ROOT 内部头文件。Luban 的 framebuffer 和 MPP 后端位于 platform/linux/video.c，由 HMI 编入显示模块。
+启用 PROJECTION_ANDROIDAUTO 并设置 [rt-androidauto](https://github.com/boa-z/rt-androidauto) 的 RTAA_ROOT 可构建 androidautod。按设备选择 CARPLAY_USB、CARPLAY_BLUEZ 和 CARPLAY_ALSA。启用 PROJECTION_INSTALLED_SDK 时仍需匹配的 RTCP_ROOT 内部头文件。Luban 的 framebuffer 和 MPP 后端位于 platform/artinchip/luban/video.c，由 HMI 编入显示模块。
 
 ## Luban-Lite RT-Thread
 

@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-text = (root / "platform/native_ncm_lubanlite.c").read_text()
+text = (root / "platform/native_ncm_cherryusb.c").read_text()
 
 
 def function(signature):

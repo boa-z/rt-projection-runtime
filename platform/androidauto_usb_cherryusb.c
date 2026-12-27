@@ -3,8 +3,8 @@
 #include <string.h>
 #include "usbh_core.h"
 #include "androidauto_aoa.h"
-#include "androidauto_usb_lubanlite.h"
-#include "projection_lubanlite.h"
+#include "androidauto_usb_cherryusb.h"
+#include "projection_rtthread.h"
 
 static struct
 {

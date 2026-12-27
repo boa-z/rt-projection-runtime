@@ -2,8 +2,8 @@
 #define _POSIX_C_SOURCE            200809L
 #define RTCP_USB_TRACE_IN_TIMEOUTS 1
 /* Compile the actual application port, including its DMA submission helpers. */
-#include "../../platform/projection_usb_lubanlite.c"
-#include "../../platform/rtcp_usb_lubanlite.c"
+#include "../../platform/projection_usb_cherryusb.c"
+#include "../../platform/rtcp_usb_cherryusb.c"
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>

@@ -62,7 +62,7 @@ static size_t rt_device_read(rt_device_t d, int pos, void *pcm, size_t bytes)
     memmove(record.pipe.ringbuffer.data, record.pipe.ringbuffer.data + bytes, record.pipe.ringbuffer.bytes);
     return bytes;
 }
-#include "../../platform/rtcp_audio_capture_lubanlite.c"
+#include "../../platform/rtcp_audio_capture_rtthread.c"
 rt_device_t rt_device_find(const char *name)
 {
     assert(!strcmp(name, "dmic0"));

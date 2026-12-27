@@ -3,7 +3,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "../../platform/touch_panel_lubanlite.c"
+#include "../../platform/touch_panel_rtthread.c"
 
 static unsigned tokens, callbacks, closes, allocations;
 static bool opened, irq, startup_fail, busy, hold_reader, self_reader;

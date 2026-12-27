@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Luban-Lite sound0 output. Packet callbacks enqueue into independent bounded
+/* RT-Thread sound0 output. Packet callbacks enqueue into independent bounded
  * jitter buffers. One worker owns all decoders, the mixer and audio device.
  * Compressed payloads must use carplay_audio_sink_packet(), with the format
  * negotiated by RTSP. The PCM function remains a compatibility entry. */

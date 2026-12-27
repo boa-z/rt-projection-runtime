@@ -19,7 +19,7 @@ static unsigned lock_depth, lock_calls;
     } while (0)
 /* Use the actual seam and lwIP netif layout. Unused IPv6 text conversion is
  * discarded at link time; these checks exercise MAC selection/validation. */
-#include "../../platform/rtcp_net_lubanlite.c"
+#include "../../platform/rtcp_net_lwip.c"
 struct netif *netif_list;
 
 static void rejected(void)

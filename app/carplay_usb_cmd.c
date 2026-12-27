@@ -4,7 +4,7 @@
  *
  * This is deliberately a thin shell over the platform seam: all descriptor
  * parsing lives in core/usb, and all transfers are performed by
- * port/luban-lite/rtcp_usb_lubanlite.c.  The command exists so Stage 1 can be
+ * port/luban-lite/rtcp_usb_cherryusb.c.  The command exists so Stage 1 can be
  * verified on the board without any protocol code:
  *
  *   carplay_usb start     arm the enumeration hook (do this before plugging
@@ -34,7 +34,7 @@
 #include <stdatomic.h>
 
 #include "carplay_app.h"
-#include "iap2_link_lubanlite.h"
+#include "iap2_link_rtthread.h"
 #include "carplay_usb.h"
 #include "usb_pair_cache.h"
 #include "rtcp/plist.h"
@@ -44,7 +44,7 @@
 #include "iap2_stream.h"
 #include "lockdown.h"
 #include "lockdown_session.h"
-#include "rtcp_lubanlite.h"
+#include "rtcp_board.h"
 #include "rtcp/rtcp.h"
 #include "rtcp/stream.h"
 #include "rtcp/usb.h"

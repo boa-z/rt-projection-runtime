@@ -29,7 +29,7 @@
  * The vendor request and the polling loop can delay enumeration of other
  * devices on the same controller by up to the activation timeout (5 s).
  */
-#include "rtcp_lubanlite.h"
+#include "rtcp_board.h"
 
 #if defined(__has_include)
 #if __has_include(<rtconfig.h>)
@@ -48,9 +48,9 @@
 
 #include <rtthread.h>
 
-#include "projection_usb_lubanlite.h"
+#include "projection_usb_cherryusb.h"
 #ifdef PROJECTION_RTTHREAD_AA_USB
-#include "androidauto_usb_lubanlite.h"
+#include "androidauto_usb_cherryusb.h"
 #endif
 
 #include "rtcp/rtcp.h"

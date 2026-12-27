@@ -60,8 +60,8 @@ int carplay_app_wired_info(carplay_app_wired_info_t *out) {
     *out = wired; return RTCP_OK;
 }
 '''
-source += function("app/iap2_link_lubanlite.c", "static bool link_get_wifi(")
-source += function("app/iap2_link_lubanlite.c", "static bool link_get_airplay(")
+source += function("app/iap2_link_rtthread.c", "static bool link_get_wifi(")
+source += function("app/iap2_link_rtthread.c", "static bool link_get_airplay(")
 source += function("app/carplay_usb_cmd.c", "static bool iap2_usb_get_airplay(")
 source += r'''
 int main(void) {

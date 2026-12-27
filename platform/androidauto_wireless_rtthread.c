@@ -1,4 +1,4 @@
-#include "androidauto_wireless_lubanlite.h"
+#include "androidauto_wireless_rtthread.h"
 
 #include <errno.h>
 #include <lwip/sockets.h>
@@ -10,7 +10,7 @@
 
 #include "rtaa/wireless.h"
 #include "rtcp/rtcp.h"
-#include "rtcp_lubanlite.h"
+#include "rtcp_board.h"
 #include "rtcp_rtthread.h"
 
 enum

@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include <string.h>
-#include "../../platform/audio_sink_lubanlite.c"
+#include "../../platform/audio_sink_rtthread.c"
 extern int host_rtthread_fail_start;
 extern atomic_bool host_rtthread_hold_entry;
 void host_rtthread_join(void);

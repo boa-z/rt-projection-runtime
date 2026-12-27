@@ -14,7 +14,7 @@
  * the session is created without MFi and stops after IdentificationInformation
  * (the transport path is still testable).
  */
-#include "iap2_link_lubanlite.h"
+#include "iap2_link_rtthread.h"
 
 #include <rtthread.h>
 
@@ -30,7 +30,7 @@
 #include "iap2_session.h"
 #include "launcher_preferences.h"
 #include "rtcp/rtcp.h"
-#include "rtcp_lubanlite.h"
+#include "rtcp_board.h"
 #include "rtcp_rtthread.h"
 
 #if defined(RTCARPLAY_MFI)

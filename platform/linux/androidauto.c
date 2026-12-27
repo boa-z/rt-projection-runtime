@@ -8,9 +8,9 @@
 #ifdef CARPLAY_ALSA
 #include "androidauto_audio.h"
 #endif
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
 #include "androidauto_h264.h"
-#include "fusion_display.h"
+#include "projection_touch.h"
 #include "rtcp_linux.h"
 #endif
 #include "rtaa/linux_socket.h"
@@ -54,7 +54,7 @@ typedef struct
     rtcp_media_backend_t audio;
     rtcp_audio_format_t formats[RTAA_SPEECH + 1];
 #endif
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
     androidauto_h264_t stream;
     bool display;
     rtcp_touch_contact_t contacts[RTAA_MAX_TOUCH_CONTACTS];
@@ -393,9 +393,9 @@ static int start_media(void *context, rtaa_role role, uint32_t rate, uint8_t cha
         return androidauto_audio_format(role, rate, channels, bits, &session->formats[role]) ? RTAA_OK : RTAA_ENOTSUP;
     }
 #endif
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
     if (role == RTAA_VIDEO && ((aa_session *)context)->display)
-        demo_video_session(true);
+        projection_video_session(true);
 #endif
     (void)context;
     (void)rate;
@@ -404,7 +404,7 @@ static int start_media(void *context, rtaa_role role, uint32_t rate, uint8_t cha
     return role == RTAA_VIDEO ? RTAA_OK : RTAA_ENOTSUP;
 }
 
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
 static void send_touch(const rtcp_touch_contact_t *contacts, void *context)
 {
     aa_session *session = context;
@@ -432,7 +432,7 @@ static void send_touch(const rtcp_touch_contact_t *contacts, void *context)
 static bool queue_video(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp, void *context)
 {
     (void)context;
-    return demo_video_enqueue(configuration, bytes, size, timestamp) != DEMO_VIDEO_FATAL;
+    return projection_video_submit(configuration, bytes, size, timestamp, 0) != PROJECTION_VIDEO_FATAL;
 }
 #endif
 
@@ -448,7 +448,7 @@ static int write_media(void *context, rtaa_role role, const uint8_t *bytes, size
     if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
         return demo_audio_queue_pcm(&((aa_session *)context)->formats[role], bytes, size, &demo_stop) ? RTAA_OK : RTAA_EIO;
 #endif
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
     if (session->display)
         return androidauto_h264_submit(&session->stream, bytes, size, timestamp, queue_video, NULL) ? RTAA_OK : RTAA_EIO;
 #endif
@@ -505,11 +505,11 @@ static void stop_media(void *context, rtaa_role role)
         audio_session->audio.on_audio_stop_ex(audio_session->formats[role].stream_slot, 0, NULL);
     }
 #endif
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
     aa_session *session = context;
     if (session->display && role == RTAA_VIDEO)
     {
-        demo_video_session(false);
+        projection_video_session(false);
         session->stream = (androidauto_h264_t){ 0 };
     }
 #endif
@@ -525,7 +525,7 @@ static int video_focus(void *context, bool focused)
     if (runtime->receiver)
         aa_ipc_publish(runtime->ipc, &runtime->state);
 #endif
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
     aa_session *session = context;
     if (!focused)
     {
@@ -533,7 +533,7 @@ static int video_focus(void *context, bool focused)
         memset(session->touch_sent, 0, sizeof(session->touch_sent));
     }
     if (session->display)
-        carplay_fusion_set_projection_hidden(!focused);
+        projection_video_focus(focused);
 #endif
     (void)context;
     fprintf(stderr, "Android Auto video focus %s\n", focused ? "projected" : "released");
@@ -661,7 +661,7 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
 #if defined(ANDROID_AUTO_WIRELESS) && !defined(ANDROID_AUTO_DAEMON)
     demo_aa_ap ap = { 0 };
 #endif
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
     _Static_assert(PROJECTION_TOUCH_CONTACTS == RTAA_MAX_TOUCH_CONTACTS, "launcher report capacity");
     demo_launcher_commands_t commands = { .send_touch = send_touch, .context = &session, .touch_width = config.geometry.frame_width, .touch_height = config.geometry.frame_height };
 #endif
@@ -776,16 +776,20 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
             goto done;
         }
         demo_launcher_sync_audio();
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
         if (display)
         {
             rtcp_media_backend_t media = { 0 };
-            session.display = true;
             if (demo_video_open(options, &media) != RTCP_OK)
             {
+#ifdef CARPLAY_AIC_MPP
                 fprintf(stderr, "Android Auto could not open the ArtInChip video backend\n");
+#else
+                fprintf(stderr, "Android Auto could not open the video backend\n");
+#endif
                 goto done;
             }
+            session.display = true;
             demo_launcher_attach_media(&media);
             demo_launcher_apply_layout();
             commands.touch_limit = demo_launcher_touch_limit();
@@ -870,7 +874,7 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
     result = rtaa_receiver_create(&config, &receiver);
     if (result)
         fprintf(stderr, "AA receiver creation failed rc=%d before AAP Version\n", result);
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
     session.receiver = receiver;
 #endif
     if (!result)
@@ -924,12 +928,12 @@ int demo_androidauto_receive(unsigned port, const char *route, const char *cert,
                 .track = &session.track,
                 .phone = &session.phone,
                 .session_ready = state == RTAA_CONNECTED,
-#ifdef PROJECTION_AIC_DISPLAY
-                .projection_visible = session.display && state == RTAA_CONNECTED && demo_video_visible(),
+#ifdef PROJECTION_LOCAL_VIDEO
+                .projection_visible = session.display && state == RTAA_CONNECTED && projection_video_visible(),
 #endif
                 .receiver.transport_connected = state != RTAA_CLOSED && state != RTAA_FAILED,
             };
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
             demo_launcher_step(config.input_touch_only ? &commands : NULL, &snapshot);
 #else
             demo_launcher_step(NULL, &snapshot);
@@ -954,7 +958,7 @@ done:
 #endif
     if (receiver)
     {
-#ifdef PROJECTION_AIC_DISPLAY
+#ifdef PROJECTION_LOCAL_VIDEO
         if (config.input_touch_only)
             rtaa_receiver_touch_cancel(receiver, rtcp_os_linux.now_us());
 #endif
@@ -989,13 +993,13 @@ done:
     if (audio_opened)
         demo_audio_close();
 #endif
-#ifdef PROJECTION_AIC_DISPLAY
-    if (session.display)
-        demo_video_close();
-#endif
 #ifdef CARPLAY_LVGL
     if (launcher_started)
         demo_launcher_close();
+#endif
+#ifdef PROJECTION_LOCAL_VIDEO
+    if (session.display && demo_video_close() != RTCP_OK)
+        result = RTAA_EIO;
 #endif
     rtaa_secure_clear(files, sizeof(*files));
     free(files);

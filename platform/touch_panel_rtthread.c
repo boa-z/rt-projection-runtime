@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * Luban-Lite touch panel: RT-Thread CTP device -> CarPlay touch events.
+ * RT-Thread CTP device -> CarPlay touch events.
  *
  * The RT-Thread touch core raises the panel interrupt; following the SDK
  * test-ctp example, the rx indication disables the IRQ and a dedicated
@@ -10,7 +10,7 @@
  * geometry.  The reader thread calls the callback; the application turns
  * that into carplay_app_touch() queue entries and never does HID work here.
  */
-#include "touch_panel_lubanlite.h"
+#include "touch_panel_rtthread.h"
 
 #include <rtthread.h>
 #include <rtdevice.h>

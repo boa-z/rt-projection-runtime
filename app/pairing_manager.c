@@ -7,7 +7,7 @@
 #include "pairing_manager.h"
 #include "pairing_files.h"
 #include "airplay_pairing_store.h"
-#include "rtcp_lubanlite.h"
+#include "rtcp_board.h"
 #include "rtcp/rtcp.h"
 #include <dirent.h>
 #include <errno.h>

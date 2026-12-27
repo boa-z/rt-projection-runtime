@@ -11,7 +11,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 rtcp = Path(os.environ.get("RTCP_ROOT", root.parents[2] / "packages/third-party/rt-carplay")).resolve()
-adapter = (root/'platform/rtcp_bt_lubanlite.c').read_text()
+adapter = (root/'platform/rtcp_bt_zephyr.c').read_text()
 
 
 def function(signature):
@@ -32,7 +32,7 @@ source = r'''
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
-#include "rtcp_lubanlite.h"
+#include "rtcp_board.h"
 #include "rtcp/rtcp.h"
 #define RTCP_LOGI(tag, ...) do { if (0) printf(__VA_ARGS__); } while (0)
 #define RTCP_LOGW(tag, ...) RTCP_LOGI(tag, __VA_ARGS__)

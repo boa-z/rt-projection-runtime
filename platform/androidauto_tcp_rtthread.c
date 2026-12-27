@@ -9,35 +9,35 @@
 #include <string.h>
 #include "androidauto_h264.h"
 #ifdef PROJECTION_RTTHREAD_AA_WIRELESS
-#include "androidauto_wireless_lubanlite.h"
+#include "androidauto_wireless_rtthread.h"
 #endif
 #ifdef PROJECTION_RTTHREAD_AA_USB
-#include "androidauto_usb_lubanlite.h"
+#include "androidauto_usb_cherryusb.h"
 #include <mbedtls/platform_util.h>
 #include <mbedtls/x509_crt.h>
 #endif
 #ifdef RTCARPLAY_MICROPHONE
-#include "audio_input_lubanlite.h"
+#include "audio_input_rtthread.h"
 #endif
 #ifdef RTCARPLAY_AUDIO
 #include "androidauto_audio.h"
-#include "audio_sink_lubanlite.h"
+#include "audio_sink_rtthread.h"
 #endif
 #if defined(RTCARPLAY_DEMO_LAUNCHER)
-#include "androidauto_tcp_lubanlite.h"
+#include "androidauto_tcp_rtthread.h"
 #include "androidauto_track.h"
 #include "androidauto_phone.h"
 #if defined(RTCARPLAY_TOUCH_PANEL) && defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
 #define AA_PANEL_INPUT
 #include "androidauto_touch_queue.h"
-#include "touch_panel_lubanlite.h"
+#include "touch_panel_rtthread.h"
 #endif
 #endif
 #include "projection/rtthread_owner.h"
-#include "projection_lubanlite.h"
+#include "projection_rtthread.h"
 #include "rtaa/lwip_socket.h"
 #include "rtaa/receiver.h"
-#include "video_sink_lubanlite.h"
+#include "projection/video.h"
 
 #ifndef RTCARPLAY_SDK_INTEGRATION
 /* USB, the TCP worker and the display backend share one extended clock. */
@@ -422,7 +422,7 @@ static int start_media(void *context, rtaa_role role, uint32_t rate, uint8_t cha
     if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
         return androidauto_audio_format(role, rate, channels, bits, &session->formats[role]) ? RTAA_OK : RTAA_ENOTSUP;
 #endif
-    if (role != RTAA_VIDEO || carplay_video_sink_start(1024, 600) != 0)
+    if (role != RTAA_VIDEO || projection_video_start(1024, 600, NULL) != 0)
         return RTAA_EIO;
     session->video = true;
 #ifdef AA_PANEL_INPUT
@@ -435,7 +435,7 @@ static int start_media(void *context, rtaa_role role, uint32_t rate, uint8_t cha
 static bool queue_video(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp, void *context)
 {
     (void)context;
-    return carplay_video_sink_frame_at(configuration, bytes, size, (uint64_t)(uint32_t)timestamp * 1000, projection_now_us());
+    return projection_video_submit(configuration, bytes, size, timestamp, projection_now_us()) != PROJECTION_VIDEO_FATAL;
 }
 
 static int media_data(void *context, rtaa_role role, const uint8_t *bytes, size_t size, uint64_t timestamp)
@@ -474,7 +474,7 @@ static void stop_media(void *context, rtaa_role role)
         route_video_touch(false);
         carplay_fusion_set_touch_limit(0);
 #endif
-        while (carplay_video_sink_stop() != 0)
+        while (projection_video_stop() != 0)
             rt_thread_mdelay(100);
         session->video = false;
         memset(&session->stream, 0, sizeof(session->stream));
