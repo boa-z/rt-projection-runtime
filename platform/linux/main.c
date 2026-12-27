@@ -8,6 +8,7 @@
 #include <getopt.h>
 #include <ifaddrs.h>
 #include <linux/rtnetlink.h>
+#include <netinet/tcp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,6 +56,15 @@ static void stop(int signal_number)
 static int listen_on_interface(uint8_t family, uint16_t port)
 {
     return rtcp_net_linux_listen_on(family, port, active_interface);
+}
+
+static int accept_peer(int listener, rtcp_addr_t *peer)
+{
+    int fd = rtcp_net_linux.accept(listener, peer);
+    int enabled = 1;
+    if (fd >= 0)
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof(enabled));
+    return fd;
 }
 
 static int udp_on_interface(uint8_t family, uint16_t port, bool reuse)
@@ -358,6 +368,7 @@ static int run(demo_options_t *options)
     info.audio_compressed = playback;
     uint8_t plist[AIRPLAY_INFO_PLIST_MAX_BYTES];
     network = rtcp_net_linux;
+    network.accept = accept_peer;
     network.listen = listen_on_interface;
     network.udp_open = udp_on_interface;
     network.udp_join = join_on_interface;
@@ -533,14 +544,19 @@ static int run(demo_options_t *options)
                 demo_boot_mark(options->wireless ? "wireless-mdns" : "lan-mdns");
             advertise_after = now + 2000;
         }
+        int poll_ms = 5;
 #ifdef CARPLAY_BLUEZ
         if (wireless_ready)
+        {
             demo_wireless_step(receiver, active.address, mdns != NULL);
+            if (demo_wireless_connecting())
+                poll_ms = 2;
+        }
 #endif
         rtcp_receiver_state_t state = { 0 };
         if (receiver)
         {
-            int error = rtcp_receiver_poll(receiver, 5);
+            int error = rtcp_receiver_poll(receiver, poll_ms);
             if (demo_stop)
                 break;
             if (error == RTCP_OK)

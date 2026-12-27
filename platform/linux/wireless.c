@@ -91,7 +91,7 @@ static struct
     uint8_t channel;
     uint8_t pending[16384];
     size_t pending_size;
-    bool link_failed, tunnel_failed, handoff, event_connected;
+    bool link_failed, tunnel_failed, handoff, event_connected, tcp_seen;
 } radio = { .fd = -1, .passkey = -1 };
 
 static void bluetooth_stop(void);
@@ -164,6 +164,7 @@ static void method(GDBusConnection *connection, const gchar *sender, const gchar
             snprintf(radio.peer_path, sizeof(radio.peer_path), "%s", device);
             radio.fd = fd;
             radio.rfcomm_started = rtcp_os_linux.now_ms();
+            radio.tcp_seen = false;
             pairing_stage("waiting for iAP2 authentication over RFCOMM");
             fprintf(stderr, "carplay: Bluetooth RFCOMM connected\n");
         }
@@ -511,8 +512,14 @@ static void link_event(iap2_session_event_t event, void *context)
     if (failed == &radio.link_failed && event == IAP2_SESSION_EVENT_WIFI_CONFIG_SENT)
         pairing_stage("waiting for Wi-Fi handoff and the AirPlay event channel");
     if ((unsigned)event < G_N_ELEMENTS(description) && description[event])
-        fprintf(stderr, "carplay: wireless iAP2 %s: %s\n",
-                failed == &radio.tunnel_failed ? "tunnel" : "RFCOMM", description[event]);
+    {
+        if (failed == &radio.link_failed && radio.rfcomm_started)
+            fprintf(stderr, "carplay: wireless iAP2 RFCOMM: %s (+%llu ms)\n", description[event],
+                    (unsigned long long)(rtcp_os_linux.now_ms() - radio.rfcomm_started));
+        else
+            fprintf(stderr, "carplay: wireless iAP2 %s: %s\n",
+                    failed == &radio.tunnel_failed ? "tunnel" : "RFCOMM", description[event]);
+    }
 }
 
 static iap2_session_t *new_link(bool tunnel)
@@ -624,12 +631,38 @@ static void rfcomm_close(void)
     radio.event_connected = false;
 }
 
+bool demo_wireless_connecting(void)
+{
+    return radio.attempt_deadline != 0;
+}
+
+static void flush_rfcomm(void)
+{
+    if (radio.pending_size)
+    {
+        ssize_t written = send(radio.fd, radio.pending, radio.pending_size, MSG_NOSIGNAL);
+        if (written > 0)
+        {
+            radio.pending_size -= (size_t)written;
+            memmove(radio.pending, radio.pending + written, radio.pending_size);
+        }
+        else if (written < 0 && errno != EAGAIN && errno != EINTR)
+        {
+            fprintf(stderr, "carplay: Bluetooth RFCOMM send failed: %s\n", strerror(errno));
+            rfcomm_close();
+            return;
+        }
+    }
+}
+
 void demo_wireless_step(rtcp_receiver_t *receiver, const char *ip, bool active)
 {
     radio.receiver = active ? receiver : NULL;
     if (radio.receiver)
         snprintf(radio.address, sizeof(radio.address), "%s", ip);
-    g_main_context_iteration(NULL, false);
+    for (unsigned batch = 0; batch < 8; ++batch)
+        if (!g_main_context_iteration(NULL, false))
+            break;
     uint64_t now = rtcp_os_linux.now_ms();
     if (radio.profile_released)
         bluetooth_stop();
@@ -667,6 +700,11 @@ void demo_wireless_step(rtcp_receiver_t *receiver, const char *ip, bool active)
     rtcp_receiver_state_t state = { 0 };
     if (radio.receiver)
         rtcp_receiver_get_state(radio.receiver, &state);
+    if (radio.rfcomm_started && !radio.tcp_seen && state.transport_connected)
+    {
+        radio.tcp_seen = true;
+        fprintf(stderr, "carplay: wireless RFCOMM to RTSP TCP %llu ms\n", (unsigned long long)(now - radio.rfcomm_started));
+    }
     if (radio.attempt_deadline && (!radio.receiver || state.input_ready || now >= radio.attempt_deadline))
     {
         if (state.input_ready && radio.rfcomm_started)
@@ -700,32 +738,25 @@ void demo_wireless_step(rtcp_receiver_t *receiver, const char *ip, bool active)
         radio.event_connected = state.input_ready;
         iap2_session_notify_airplay_event(radio.link, state.input_ready, now);
     }
-    if (radio.pending_size)
+    flush_rfcomm();
+    if (radio.fd < 0)
+        return;
+    for (unsigned batch = 0; batch < 8 && !radio.link_failed; ++batch)
     {
-        ssize_t written = send(radio.fd, radio.pending, radio.pending_size, MSG_NOSIGNAL);
-        if (written > 0)
+        uint8_t buffer[2048];
+        ssize_t received = recv(radio.fd, buffer, sizeof(buffer), 0);
+        if (received < 0 && (errno == EAGAIN || errno == EINTR))
+            break;
+        if (received <= 0)
         {
-            radio.pending_size -= (size_t)written;
-            memmove(radio.pending, radio.pending + written, radio.pending_size);
-        }
-        else if (written < 0 && errno != EAGAIN && errno != EINTR)
-        {
-            fprintf(stderr, "carplay: Bluetooth RFCOMM send failed: %s\n", strerror(errno));
+            fprintf(stderr, "carplay: Bluetooth RFCOMM %s\n", received == 0 ? "closed by peer" : strerror(errno));
             rfcomm_close();
             return;
         }
+        iap2_session_feed(radio.link, buffer, (size_t)received, rtcp_os_linux.now_ms());
     }
-    uint8_t buffer[2048];
-    ssize_t read_bytes = recv(radio.fd, buffer, sizeof(buffer), 0);
-    if (read_bytes > 0)
-        iap2_session_feed(radio.link, buffer, (size_t)read_bytes, now);
-    else if (read_bytes == 0 || (errno != EAGAIN && errno != EINTR))
-    {
-        fprintf(stderr, "carplay: Bluetooth RFCOMM %s\n", read_bytes == 0 ? "closed by peer" : strerror(errno));
-        rfcomm_close();
-        return;
-    }
-    iap2_session_advance(radio.link, now);
+    iap2_session_advance(radio.link, rtcp_os_linux.now_ms());
+    flush_rfcomm();
 }
 
 int demo_wireless_configure(const demo_options_t *options, const demo_identity_t *identity)

@@ -70,12 +70,13 @@ static void run_client(const char *directory)
     assert((cp_client_capabilities(client) & required) == required);
     assert(cp_client_watch(observer) == CP_OK);
     cp_state state;
-    assert(cp_client_next(observer, &state, 1000) == 1 && state.session == 5);
+    assert(cp_client_claim(client, true) == CP_OK);
+    cp_client_wait(client, observer, 1000);
+    assert(cp_client_follow(client, observer, &state) == 1 && state.session == 5);
     assert(cp_client_next(observer, &state, 0) == 0);
     assert(cp_client_status(observer, &state) == CP_ESTATE);
     assert(cp_client_claim(observer, true) == CP_ESTATE);
-    assert(cp_client_claim(client, true) == CP_OK);
-    assert(cp_client_status(client, &state) == CP_OK);
+    assert(cp_client_follow(client, observer, &state) == 0);
     cp_details details;
     assert(cp_client_details(client, &details) == CP_OK);
     assert(details.session == 5 && details.has_elapsed && details.elapsed_ms == 1200);
@@ -85,7 +86,7 @@ static void run_client(const char *directory)
     static uint8_t cover[CP_COVER_MAX];
     assert(cp_client_cover(client, details.artwork_revision, cover) == 4 && !memcmp(cover, "A\0BC", 4));
     assert(cp_client_cover(client, details.artwork_revision + 1, cover) == CP_ENOENT);
-    assert(state.session == 5 && state.stream == 3 && !strcmp(state.title, "Track name"));
+    assert(state.session == 5 && state.stream == 3 && !strcmp(state.title, "Track 周杰伦 아이유"));
     assert(cp_client_watch(client) == CP_ESTATE);
     cp_request request = { .command = CP_RELEASE, .session = 5, .stream = 2 };
     assert(cp_client_send(client, &request) == CP_ESTATE);
@@ -109,7 +110,7 @@ static void run_client(const char *directory)
 
 static void verify_client(const char *directory, demo_service_ipc_t *ipc, demo_options_t *options)
 {
-    demo_ipc_publish(ipc, &(cp_state){ .session = 5, .stream = 3, .flags = CP_VIDEO, .title = "Track\nname" });
+    demo_ipc_publish(ipc, &(cp_state){ .session = 5, .stream = 3, .flags = CP_VIDEO, .title = "Track\n周杰伦 아이유" });
     pid_t child = fork();
     assert(child >= 0);
     if (!child)
@@ -278,13 +279,12 @@ int main(void)
     assert(ipc.count == 2 && !ipc.awaiting_idr && !ipc.need_keyframe);
     for (unsigned index = 0; index < DEMO_VIDEO_QUEUE; ++index)
         assert(demo_ipc_video(RTCP_VIDEO_FRAME_H264, delta, sizeof(delta), 0, 100, 200, &ipc) == RTCP_OK);
-    char unexpected;
-    assert(ipc.awaiting_idr && ipc.need_keyframe && !ipc.count && ipc.viewer >= 0);
-    assert(recv(slow_viewer, &unexpected, 1, 0) == -1 && errno == EAGAIN);
-    assert(demo_ipc_video(RTCP_VIDEO_FRAME_H264, idr, sizeof(idr), 0, 100, 200, &ipc) == RTCP_OK);
+    assert(!ipc.awaiting_idr && !ipc.need_keyframe);
     demo_ipc_step(&ipc, &options, NULL);
     verify_packet(slow_viewer, true, config, sizeof(config));
     verify_packet(slow_viewer, false, idr, sizeof(idr));
+    for (unsigned index = 0; index < DEMO_VIDEO_QUEUE; ++index)
+        verify_packet(slow_viewer, false, delta, sizeof(delta));
     verify_partial_write(slow_viewer, &ipc, &options);
     close(slow_viewer);
     close(owner);

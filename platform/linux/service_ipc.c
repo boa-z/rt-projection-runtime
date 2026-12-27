@@ -528,6 +528,26 @@ static bool same_process(int control, int video)
            getsockopt(video, SOL_SOCKET, SO_PEERCRED, &viewer, &size) == 0 && viewer.pid == owner.pid;
 }
 
+static void drain_video(demo_service_ipc_t *ipc)
+{
+    while (ipc->count)
+    {
+        demo_video_packet_t *packet = &ipc->packets[ipc->first];
+        ssize_t size = send(ipc->viewer, packet->data + packet->offset, packet->size - packet->offset, MSG_NOSIGNAL);
+        if (size < 0)
+        {
+            if (errno != EAGAIN && errno != EINTR)
+                drop_viewer(ipc, "send");
+            break;
+        }
+        packet->offset += (size_t)size;
+        if (packet->offset < packet->size)
+            break;
+        ipc->first = (ipc->first + 1) % DEMO_VIDEO_QUEUE;
+        --ipc->count;
+    }
+}
+
 static void video_step(demo_service_ipc_t *ipc)
 {
     if (ipc->viewer >= 0)
@@ -551,22 +571,7 @@ static void video_step(demo_service_ipc_t *ipc)
             ipc->awaiting_idr = true;
         }
     }
-    while (ipc->count)
-    {
-        demo_video_packet_t *packet = &ipc->packets[ipc->first];
-        ssize_t size = send(ipc->viewer, packet->data + packet->offset, packet->size - packet->offset, MSG_NOSIGNAL);
-        if (size < 0)
-        {
-            if (errno != EAGAIN && errno != EINTR)
-                drop_viewer(ipc, "send");
-            break;
-        }
-        packet->offset += (size_t)size;
-        if (packet->offset < packet->size)
-            break;
-        ipc->first = (ipc->first + 1) % DEMO_VIDEO_QUEUE;
-        --ipc->count;
-    }
+    drain_video(ipc);
     if (ipc->need_keyframe && ipc->receiver)
     {
         uint64_t now = demo_video_now_ms();
@@ -583,11 +588,15 @@ void demo_ipc_step(demo_service_ipc_t *ipc, demo_options_t *options, rtcp_receiv
     if (ipc->receiver != receiver)
         ipc->touch = -1;
     ipc->receiver = receiver;
+    bool accepting = true;
     for (size_t index = 0; index < DEMO_SERVICE_CLIENTS; ++index)
     {
         demo_control_client_t *client = &ipc->clients[index];
-        if (client->fd < 0)
+        if (client->fd < 0 && accepting)
+        {
             client->fd = accept_client(ipc->control);
+            accepting = client->fd >= 0;
+        }
         control_step(ipc, options, client);
     }
     video_step(ipc);
@@ -653,6 +662,14 @@ int demo_ipc_video(rtcp_video_message_type_t type, uint8_t *bytes, size_t size, 
     {
         recover_video(ipc, "waiting-config");
         return RTCP_OK;
+    }
+    /* One receiver poll can deliver several complete access units. Only
+     * discard references if the nonblocking socket is actually backed up. */
+    if (ipc->count == DEMO_VIDEO_QUEUE)
+    {
+        drain_video(ipc);
+        if (ipc->viewer < 0)
+            return RTCP_OK;
     }
     if (ipc->count == DEMO_VIDEO_QUEUE)
         recover_video(ipc, "queue-full");

@@ -139,13 +139,18 @@ uint32_t cp_client_capabilities(const cp_client *client)
     return client ? client->capabilities : 0;
 }
 
+static void apply_state(cp_client *client, const cp_state *state)
+{
+    if (client->state.session != state->session || client->state.stream != state->stream || !(state->flags & CP_VIDEO))
+        cp_client_reset_video(client);
+    client->state = *state;
+}
+
 static int snapshot(cp_client *client, cp_state *state, char *reply)
 {
     if (!demo_status_decode(reply, state))
         return disconnect_client(client, CP_EIO);
-    if (client->state.session != state->session || client->state.stream != state->stream || !(state->flags & CP_VIDEO))
-        cp_client_reset_video(client);
-    client->state = *state;
+    apply_state(client, state);
     return CP_OK;
 }
 
@@ -179,6 +184,25 @@ int cp_client_next(cp_client *client, cp_state *state, int timeout_ms)
     if (result != 1)
         return result;
     return snapshot(client, state, reply) == CP_OK ? 1 : CP_EIO;
+}
+
+int cp_client_follow(cp_client *client, cp_client *observer, cp_state *state)
+{
+    if (!client || !observer || !state || !client->owner || strcmp(client->directory, observer->directory))
+        return CP_EINVAL;
+    int result = cp_client_next(observer, state, 0);
+    if (result == 1)
+        apply_state(client, state);
+    return result;
+}
+
+void cp_client_wait(cp_client *client, cp_client *observer, int timeout_ms)
+{
+    struct pollfd fds[] = {
+        { .fd = client ? client->video : -1, .events = POLLIN },
+        { .fd = observer ? observer->control : -1, .events = POLLIN },
+    };
+    poll(fds, 2, timeout_ms);
 }
 
 int cp_client_claim(cp_client *client, bool claim)
@@ -366,7 +390,7 @@ int cp_client_video(cp_client *client, cp_video_header *header, const uint8_t **
             return video_error(client, CP_EIO, amount ? "receive" : "eof");
         client->received += (size_t)amount;
         if (client->received < expected)
-            return 0;
+            continue;
         client->received = 0;
         if (!reading_header)
             break;

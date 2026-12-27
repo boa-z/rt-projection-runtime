@@ -68,6 +68,7 @@ void demo_wired_publish(uint64_t generation, uint16_t port, const rtcp_receiver_
 #ifdef CARPLAY_BLUEZ
 int demo_wireless_configure(const demo_options_t *options, const demo_identity_t *identity);
 void demo_wireless_step(rtcp_receiver_t *receiver, const char *ip, bool active);
+bool demo_wireless_connecting(void);
 void demo_wireless_backend(rtcp_iap2_backend_t *backend);
 void demo_wireless_close(void);
 int demo_wireless_passkey(void);

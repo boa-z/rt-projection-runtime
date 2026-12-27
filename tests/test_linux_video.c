@@ -89,7 +89,8 @@ static int present(struct mpp_decoder *decoder, scanout_t *held, scanout_t *pend
 {
     int base = decoder->first_fd;
     struct mpp_frame frame = { .buf = { .format = MPP_FMT_YUV420P, .size = { 800, 480 }, .fd = { base, base + 1, base + 2 } } };
-    return show_frame(&frame, held, pending, decoder, projection_video_generation());
+    int result = show_frame(&frame, held, pending, decoder, projection_video_generation());
+    return result == DEC_OK ? finish_frame(held, pending, decoder) : result;
 }
 
 static carplay_fusion_snapshot_t snapshot(void)
@@ -256,11 +257,8 @@ int main(void)
     assert(carplay_fusion_init(800, 480) == PROJECTION_OK);
     video.width = 800;
     video.height = 480;
-    for (unsigned index = 0; index < FRAME_COUNT; ++index)
-    {
-        video.frames[index].bytes = malloc(FRAME_CAP);
-        assert(video.frames[index].bytes);
-    }
+    assert(pthread_create(&video.presenter, NULL, present_loop, NULL) == 0);
+    video.presenter_started = true;
     video.running = true;
     video.waiting_idr = true;
     projection_video_session(true);

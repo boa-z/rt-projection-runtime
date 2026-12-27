@@ -149,6 +149,7 @@ unsigned demo_launcher_touch_limit(void);
 bool demo_launcher_show_local(void *context);
 void demo_launcher_sync_audio(void);
 void demo_launcher_set_video_ready(bool ready);
+bool demo_launcher_projected(void);
 uint16_t demo_launcher_projection_width(void);
 void demo_launcher_apply_layout(void);
 void demo_launcher_step(const demo_launcher_commands_t *commands,

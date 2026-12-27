@@ -175,6 +175,10 @@ int cp_client_status(cp_client *client, cp_state *state);
 int cp_client_watch(cp_client *client);
 /** Return 1 for a snapshot, 0 on timeout or a negative result. Use -1 to wait indefinitely. */
 int cp_client_next(cp_client *client, cp_state *state, int timeout_ms);
+/** Apply one pending WATCH snapshot to the HMI owner. Same return values as next(). */
+int cp_client_follow(cp_client *client, cp_client *observer, cp_state *state);
+/** Wait for video or WATCH activity without consuming a packet. Either client may be NULL. */
+void cp_client_wait(cp_client *client, cp_client *observer, int timeout_ms);
 /** Acquire or relinquish the exclusive HMI. Returns CP_OK or a negative result. */
 int cp_client_claim(cp_client *client, bool claim);
 /** HMI only. Set session and stream from the triggering snapshot for CP_PROJECTION

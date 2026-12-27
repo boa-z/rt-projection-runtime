@@ -19,14 +19,14 @@
 
 enum
 {
-    FRAME_COUNT = 3,
+    FRAME_COUNT = 6,
     FRAME_CAP = 1024 * 1024,
     CONFIG_CAP = 16 * 1024
 };
 typedef struct
 {
     uint8_t *bytes;
-    size_t size;
+    size_t size, capacity;
     uint64_t timestamp;
     bool idr;
 } encoded_frame_t;
@@ -44,7 +44,14 @@ static struct
     struct mpp_decoder *retained_decoder;
     scanout_t held, pending;
     uint16_t width, height;
-    pthread_t thread;
+    pthread_t thread, presenter;
+    pthread_cond_t submitted;
+    bool waiting, latched, presenter_started, quit;
+    projection_display_rect_t destination, viewport;
+    unsigned submitted_generation;
+    uint32_t layout_generation;
+    uint64_t window_start, submitted_at;
+    unsigned received, presented, merged, peak_depth, max_wait;
     pthread_mutex_t mutex;
     pthread_cond_t ready;
     encoded_frame_t frames[FRAME_COUNT];
@@ -60,6 +67,7 @@ static struct
     .fd = -1,
     .mutex = PTHREAD_MUTEX_INITIALIZER,
     .ready = PTHREAD_COND_INITIALIZER,
+    .submitted = PTHREAD_COND_INITIALIZER,
 };
 
 static void report(const char *reason, int result, unsigned count)
@@ -92,6 +100,8 @@ static void reset_decoder(const char *reason, int result)
 void projection_video_source(uint64_t session, uint32_t stream)
 {
     pthread_mutex_lock(&video.mutex);
+    if (video.session != session || video.stream != stream)
+        video.window_start = 0;
     video.session = session;
     video.stream = stream;
     pthread_mutex_unlock(&video.mutex);
@@ -138,6 +148,7 @@ projection_video_result_t projection_video_submit(bool configuration, const uint
     }
     else
     {
+        ++video.received;
         bool idr = size <= FRAME_CAP && h264_starts_idr(bytes, size);
         if (video.count == FRAME_COUNT || size > FRAME_CAP)
         {
@@ -149,11 +160,26 @@ projection_video_result_t projection_video_submit(bool configuration, const uint
         {
             unsigned next = (video.first + video.count) % FRAME_COUNT;
             encoded_frame_t *frame = &video.frames[next];
+            if (size > frame->capacity)
+            {
+                size_t capacity = (size + 16383) & ~(size_t)16383;
+                uint8_t *buffer = realloc(frame->bytes, capacity);
+                if (!buffer)
+                {
+                    discard_queue();
+                    pthread_mutex_unlock(&video.mutex);
+                    return PROJECTION_VIDEO_FATAL;
+                }
+                frame->bytes = buffer;
+                frame->capacity = capacity;
+            }
             memcpy(frame->bytes, bytes, size);
             frame->size = size;
             frame->timestamp = timestamp_us;
             frame->idr = idr;
             ++video.count;
+            if (video.count > video.peak_depth)
+                video.peak_depth = video.count;
             video.waiting_idr = false;
             atomic_store(&video.needs_keyframe, false);
             result = PROJECTION_VIDEO_QUEUED;
@@ -176,7 +202,7 @@ static struct mpp_decoder *open_decoder(void)
         .pix_fmt = MPP_FMT_YUV420P,
         .bitstream_buffer_size = 2 * FRAME_CAP,
         .packet_count = 4,
-        .extra_frame_num = 2,
+        .extra_frame_num = 3,
     };
     struct mpp_decoder *decoder = mpp_decoder_create(MPP_CODEC_VIDEO_DECODER_H264);
     if (decoder && mpp_decoder_init(decoder, &config) == DEC_OK)
@@ -249,6 +275,68 @@ static bool fence(void)
     return false;
 }
 
+/* Only this worker waits for scanout. The decoder remains the sole owner of
+ * MPP calls and keeps both DMA references until the fence has completed. */
+static void *present_loop(void *unused)
+{
+    (void)unused;
+    pthread_mutex_lock(&video.mutex);
+    for (;;)
+    {
+        while (!video.waiting && !video.quit)
+            pthread_cond_wait(&video.submitted, &video.mutex);
+        if (video.quit)
+            break;
+        pthread_mutex_unlock(&video.mutex);
+        bool latched = fence();
+        uint64_t now = projection_now_ms();
+        pthread_mutex_lock(&video.mutex);
+        video.latched = latched;
+        video.waiting = false;
+        if (latched && video.submitted_generation == video.generation && !video.stopping)
+        {
+            carplay_fusion_video_latched(&video.destination, video.viewport.width, video.viewport.height,
+                                         video.layout_generation, (uint32_t)now, true);
+            atomic_store(&video.visible, true);
+            unsigned elapsed = (unsigned)(now - video.submitted_at);
+            if (elapsed > video.max_wait)
+                video.max_wait = elapsed;
+            ++video.presented;
+            if (!video.window_start || now - video.window_start >= 5000)
+            {
+                if (video.window_start)
+                    fprintf(stderr, "carplay: video window_ms=%llu received=%u presented=%u coalesced=%u peak_depth=%u max_vsync_ms=%u\n",
+                            (unsigned long long)(now - video.window_start), video.received, video.presented,
+                            video.coalesced - video.merged, video.peak_depth, video.max_wait);
+                video.window_start = now;
+                video.received = video.presented = video.max_wait = 0;
+                video.merged = video.coalesced;
+                video.peak_depth = video.count;
+            }
+        }
+        pthread_cond_signal(&video.ready);
+    }
+    pthread_mutex_unlock(&video.mutex);
+    return NULL;
+}
+
+static int finish_frame(scanout_t *held, scanout_t *pending, struct mpp_decoder *decoder)
+{
+    if (!pending->owner)
+        return DEC_OK;
+    pthread_mutex_lock(&video.mutex);
+    while (video.waiting)
+        pthread_cond_wait(&video.ready, &video.mutex);
+    bool latched = video.latched;
+    pthread_mutex_unlock(&video.mutex);
+    if (!latched)
+        return PROJECTION_EIO;
+    int result = retire(held, decoder);
+    *held = *pending;
+    pending->owner = NULL;
+    return result;
+}
+
 static int show_frame(struct mpp_frame *frame, scanout_t *held, scanout_t *pending,
                       struct mpp_decoder *decoder, unsigned generation)
 {
@@ -264,6 +352,12 @@ static int show_frame(struct mpp_frame *frame, scanout_t *held, scanout_t *pendi
     pthread_mutex_unlock(&video.mutex);
     if (behind)
         return mpp_decoder_put_frame(decoder, frame);
+    int previous = finish_frame(held, pending, decoder);
+    if (previous != DEC_OK)
+    {
+        mpp_decoder_put_frame(decoder, frame);
+        return previous;
+    }
     unsigned plane = 0;
     while (plane < 3)
     {
@@ -285,25 +379,21 @@ static int show_frame(struct mpp_frame *frame, scanout_t *held, scanout_t *pendi
         return current ? PROJECTION_EIO : result;
     }
     *pending = (scanout_t){ .frame = *frame, .owner = decoder };
-    if (!fence())
-        return PROJECTION_EIO;
     if (!held->owner)
         fprintf(stderr, "carplay: video source %ux%u, viewport %ux%u, output %ux%u\n",
                 frame->buf.crop_en ? frame->buf.crop.width : frame->buf.size.width,
                 frame->buf.crop_en ? frame->buf.crop.height : frame->buf.size.height,
                 viewport.width, viewport.height, destination.width, destination.height);
-    int result = retire(held, decoder);
-    *held = *pending;
-    pending->owner = NULL;
     pthread_mutex_lock(&video.mutex);
-    if (generation == video.generation && !video.stopping)
-    {
-        carplay_fusion_video_latched(&destination, viewport.width, viewport.height, layout_generation,
-                                     (uint32_t)projection_now_ms(), true);
-        atomic_store(&video.visible, true);
-    }
+    video.destination = destination;
+    video.viewport = viewport;
+    video.layout_generation = layout_generation;
+    video.submitted_generation = generation;
+    video.submitted_at = projection_now_ms();
+    video.waiting = true;
+    pthread_cond_signal(&video.submitted);
     pthread_mutex_unlock(&video.mutex);
-    return result;
+    return DEC_OK;
 }
 
 static bool release_output(struct mpp_decoder *decoder, scanout_t *held, scanout_t *pending)
@@ -343,6 +433,9 @@ static int decode_packet(struct mpp_decoder *decoder, scanout_t *held, scanout_t
         }
         if (result != DEC_NO_EMPTY_FRAME)
             return DEC_OK;
+        int status = finish_frame(held, pending, decoder);
+        if (status != DEC_OK)
+            return status;
     }
     *stage = "frame-starvation";
     return DEC_NO_EMPTY_FRAME;
@@ -368,7 +461,7 @@ static void *decode(void *context)
     for (;;)
     {
         pthread_mutex_lock(&video.mutex);
-        while (!video.count && generation == video.generation && !video.stopping)
+        while (!video.count && generation == video.generation && !video.stopping && (!pending.owner || video.waiting))
             pthread_cond_wait(&video.ready, &video.mutex);
         if (video.stopping)
         {
@@ -382,6 +475,7 @@ static void *decode(void *context)
             bool ended = epoch != video.epoch;
             epoch = video.epoch;
             pthread_mutex_unlock(&video.mutex);
+            finish_frame(&held, &pending, decoder);
             if ((ended || pending.owner) && !release_output(decoder, &held, &pending))
                 break;
             if (configured && decoder && decoder != held.owner)
@@ -389,6 +483,19 @@ static void *decode(void *context)
             if (configured)
                 decoder = NULL;
             configured = false;
+            continue;
+        }
+        if (pending.owner && !video.waiting)
+        {
+            pthread_mutex_unlock(&video.mutex);
+            int status = finish_frame(&held, &pending, decoder);
+            if (status != DEC_OK)
+            {
+                pthread_mutex_lock(&video.mutex);
+                if (generation == video.generation)
+                    reset_decoder("present", status);
+                pthread_mutex_unlock(&video.mutex);
+            }
             continue;
         }
         const char *stage = "configure";
@@ -431,6 +538,7 @@ static void *decode(void *context)
             pthread_mutex_unlock(&video.mutex);
         }
     }
+    finish_frame(&held, &pending, decoder);
     video.retained_decoder = decoder;
     video.held = held;
     video.pending = pending;
@@ -473,16 +581,15 @@ int projection_video_start(uint16_t width, uint16_t height, const char *device)
     carplay_fusion_set_mode(CARPLAY_FULLSCREEN);
     carplay_fusion_set_vehicle(&(carplay_vehicle_sample_t){ 0 });
     video.waiting_idr = true;
-    for (unsigned index = 0; index < FRAME_COUNT; ++index)
+    video.quit = false;
+    video.window_start = 0;
+    if (pthread_create(&video.presenter, NULL, present_loop, NULL) != 0)
     {
-        video.frames[index].bytes = malloc(FRAME_CAP);
-        if (!video.frames[index].bytes)
-        {
-            mpp_decoder_destory(decoder);
-            projection_video_stop();
-            return PROJECTION_ENOMEM;
-        }
+        mpp_decoder_destory(decoder);
+        projection_video_stop();
+        return PROJECTION_EIO;
     }
+    video.presenter_started = true;
     if (pthread_create(&video.thread, NULL, decode, decoder) != 0)
     {
         mpp_decoder_destory(decoder);
@@ -540,13 +647,23 @@ int projection_video_stop(void)
             return PROJECTION_EIO;
         video.running = false;
     }
+    if (video.presenter_started)
+    {
+        pthread_mutex_lock(&video.mutex);
+        video.quit = true;
+        pthread_cond_signal(&video.submitted);
+        pthread_mutex_unlock(&video.mutex);
+        if (pthread_join(video.presenter, NULL) != 0)
+            return PROJECTION_EIO;
+        video.presenter_started = false;
+    }
     if (!release_retained())
         return PROJECTION_EIO;
     video.failed = false;
     for (unsigned index = 0; index < FRAME_COUNT; ++index)
     {
         free(video.frames[index].bytes);
-        video.frames[index].bytes = NULL;
+        video.frames[index] = (encoded_frame_t){ 0 };
     }
     if (video.fd >= 0)
         close(video.fd);

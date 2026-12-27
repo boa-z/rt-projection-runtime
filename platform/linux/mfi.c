@@ -27,6 +27,8 @@ struct demo_mfi
     int bus_fd;
     pthread_mutex_t bus_lock;
     rtcp_mfi2c_t chip;
+    uint8_t certificate[RTCP_MFI_CERT_MAX];
+    size_t certificate_size;
     rtcp_mfi_provider_t hardware;
     rtcp_mfi_provider_info_t hardware_info;
 #endif
@@ -91,7 +93,28 @@ static int certificate(void *context, uint8_t *der, size_t capacity, size_t *wri
 {
     demo_mfi_t *mfi = context;
     pthread_mutex_lock(&mfi->bus_lock);
-    int result = rtcp_mfi2c_read_cert(&mfi->chip, der, capacity, written);
+    int result = RTCP_OK;
+    if (!der || !written)
+        result = RTCP_EINVAL;
+    else if (mfi->certificate_size)
+    {
+        if (capacity < mfi->certificate_size)
+            result = RTCP_EIO;
+        else
+        {
+            memcpy(der, mfi->certificate, mfi->certificate_size);
+            *written = mfi->certificate_size;
+        }
+    }
+    else
+    {
+        result = rtcp_mfi2c_read_cert(&mfi->chip, der, capacity, written);
+        if (result == RTCP_OK)
+        {
+            memcpy(mfi->certificate, der, *written);
+            mfi->certificate_size = *written;
+        }
+    }
     pthread_mutex_unlock(&mfi->bus_lock);
     return result;
 }
