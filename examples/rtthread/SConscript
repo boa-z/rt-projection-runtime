@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+from building import *
+
+group = SConscript('runtime/SConscript')
+group += DefineGroup('Applications', Glob('main.c'), depend=[''])
+Return('group')
