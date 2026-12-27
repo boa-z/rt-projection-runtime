@@ -1,4 +1,5 @@
 #include <rtthread.h>
+#include <rthw.h>
 #include <lwip/sockets.h>
 #include <mbedtls/platform_util.h>
 #include <errno.h>
@@ -32,12 +33,23 @@
 #include "touch_panel_lubanlite.h"
 #endif
 #endif
-#include "connection_manager.h"
+#include "projection/rtthread_owner.h"
+#include "projection_lubanlite.h"
 #include "rtaa/lwip_socket.h"
 #include "rtaa/receiver.h"
-#include "rtcp/rtcp.h"
-#include "rtcp_rtthread.h"
 #include "video_sink_lubanlite.h"
+
+#ifndef RTCARPLAY_SDK_INTEGRATION
+/* USB, the TCP worker and the display backend share one extended clock. */
+uint64_t projection_now_us(void)
+{
+    static rtaa_rtthread_clock clock;
+    rt_base_t irq = rt_hw_interrupt_disable();
+    uint64_t ms = rtaa_rtthread_now_ms(&clock);
+    rt_hw_interrupt_enable(irq);
+    return ms * 1000U;
+}
+#endif
 
 enum
 {
@@ -100,13 +112,13 @@ static void send_touches(rtaa_receiver *receiver)
     touches.cancel = false;
     rt_mutex_release(&track_mutex);
     if (batch.cancel)
-        rtaa_receiver_touch_cancel(receiver, rtcp_os_rtthread.now_us());
+        rtaa_receiver_touch_cancel(receiver, projection_now_us());
     for (size_t index = 0; index < batch.count; ++index)
     {
         const carplay_fusion_touch_t *touch = &batch.events[index];
         uint8_t action = touch->phase == RTCP_TOUCH_DOWN ? 0 : touch->phase == RTCP_TOUCH_UP ? 1
                                                                                              : 2;
-        rtaa_receiver_touch(receiver, action, touch->id, touch->x, touch->y, rtcp_os_rtthread.now_us());
+        rtaa_receiver_touch(receiver, action, touch->id, touch->x, touch->y, projection_now_us());
     }
 }
 #endif
@@ -410,7 +422,7 @@ static int start_media(void *context, rtaa_role role, uint32_t rate, uint8_t cha
     if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
         return androidauto_audio_format(role, rate, channels, bits, &session->formats[role]) ? RTAA_OK : RTAA_ENOTSUP;
 #endif
-    if (role != RTAA_VIDEO || carplay_video_sink_start(1024, 600) != RTCP_OK)
+    if (role != RTAA_VIDEO || carplay_video_sink_start(1024, 600) != 0)
         return RTAA_EIO;
     session->video = true;
 #ifdef AA_PANEL_INPUT
@@ -423,7 +435,7 @@ static int start_media(void *context, rtaa_role role, uint32_t rate, uint8_t cha
 static bool queue_video(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp, void *context)
 {
     (void)context;
-    return carplay_video_sink_frame_at(configuration, bytes, size, (uint64_t)(uint32_t)timestamp * 1000, rtcp_os_rtthread.now_us());
+    return carplay_video_sink_frame_at(configuration, bytes, size, (uint64_t)(uint32_t)timestamp * 1000, projection_now_us());
 }
 
 static int media_data(void *context, rtaa_role role, const uint8_t *bytes, size_t size, uint64_t timestamp)
@@ -462,7 +474,7 @@ static void stop_media(void *context, rtaa_role role)
         route_video_touch(false);
         carplay_fusion_set_touch_limit(0);
 #endif
-        while (carplay_video_sink_stop() != RTCP_OK)
+        while (carplay_video_sink_stop() != 0)
             rt_thread_mdelay(100);
         session->video = false;
         memset(&session->stream, 0, sizeof(session->stream));
@@ -601,12 +613,12 @@ static void run_session(void *context)
         if (result)
             rt_kprintf("aa_video: check client.pem, client.key and tls-policy trust files in /data/androidauto\n");
     }
-    bool owned = false;
+    unsigned owner_token = 0;
     rtaa_receiver *receiver = NULL;
     if (!result && atomic_load(&worker_state) == RUNNING)
     {
-        owned = carplay_connection_maintenance_acquire();
-        result = owned ? RTAA_OK : RTAA_ESTATE;
+        owner_token = projection_owner_acquire();
+        result = owner_token ? RTAA_OK : RTAA_ESTATE;
     }
     if (!result && atomic_load(&worker_state) == RUNNING)
     {
@@ -708,7 +720,7 @@ static void run_session(void *context)
         }
 #ifdef AA_PANEL_INPUT
         if (config.input_touch_only && rtaa_receiver_state(receiver) == RTAA_CONNECTED)
-            rtaa_receiver_touch_cancel(receiver, rtcp_os_rtthread.now_us());
+            rtaa_receiver_touch_cancel(receiver, projection_now_us());
 #endif
         rtaa_statistics stats;
         rtaa_receiver_statistics(receiver, &stats);
@@ -730,12 +742,12 @@ cleanup:
     if (session->wireless_channel)
         androidauto_wireless_close();
 #endif
-    if (owned)
+    if (owner_token)
     {
 #ifdef RTCARPLAY_SINGLE_SCREEN_FUSION
         carplay_fusion_set_projection_hidden(false);
 #endif
-        carplay_connection_maintenance_release();
+        projection_owner_release(owner_token);
     }
     mbedtls_platform_zeroize(session, sizeof(*session));
     rt_free(session);

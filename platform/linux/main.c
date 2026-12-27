@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 #include "linux_demo.h"
-#include "projection_lock.h"
+#include "projection/linux_owner.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -630,7 +630,7 @@ int main(int argc, char **argv)
         bool peer_pin_set = false;
         const char *peer_sha256 = NULL;
         rtaa_tls_trust_policy trust_policy = RTAA_TLS_CA_HOSTNAME;
-        demo_options_t options = { .directory = default_state_directory, .framebuffer = "/dev/fb0", .touch = "auto", .fps = 30, .wired = aa_usb };
+        demo_options_t options = { .directory = PROJECTION_DEFAULT_DIRECTORY, .framebuffer = "/dev/fb0", .touch = "auto", .fps = 30, .wired = aa_usb };
         if (aa_wireless && argc >= 3)
         {
             options.interface = argv[2];
@@ -721,7 +721,7 @@ int main(int argc, char **argv)
         signal(SIGINT, stop);
         signal(SIGTERM, stop);
         signal(SIGPIPE, SIG_IGN);
-        int lock = lock_directory(options.directory);
+        int lock = projection_linux_acquire(options.directory);
         if (lock < 0)
         {
             fprintf(stderr, "Android Auto cannot acquire state directory %s: %s\n", options.directory, strerror(errno));
@@ -796,7 +796,7 @@ int main(int argc, char **argv)
         { NULL, 0, NULL, 0 },
     };
     demo_options_t options = {
-        .directory = default_state_directory,
+        .directory = PROJECTION_DEFAULT_DIRECTORY,
         .framebuffer = "/dev/fb0",
         .ap_config = "/run/carplay/hostapd.conf",
         .adapter = "hci0",
@@ -931,7 +931,7 @@ int main(int argc, char **argv)
     }
 #endif
     umask(0077);
-    int lock = lock_directory(options.directory);
+    int lock = projection_linux_acquire(options.directory);
     if (lock < 0)
     {
         int error = errno;

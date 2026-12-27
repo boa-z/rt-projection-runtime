@@ -4,6 +4,23 @@
 
 Run CarPlay and Android Auto receivers on Linux or integrate the D213 Luban-Lite RT-Thread backends into your own application. The [reference HMI](https://github.com/boa-z/rt-carplay-demo) consumes this repository. The protocol SDKs remain separate dependencies.
 
+## Protocol selection
+
+| Profile | Linux CMake | Luban-Lite Kconfig |
+| --- | --- | --- |
+| CarPlay | PROJECTION_CARPLAY=ON, PROJECTION_ANDROIDAUTO=OFF | PROJECTION_CARPLAY=y, PROJECTION_RTTHREAD_AA_TCP=n |
+| Android Auto | PROJECTION_CARPLAY=OFF, PROJECTION_ANDROIDAUTO=ON | PROJECTION_CARPLAY=n, LPKG_USING_RT_ANDROIDAUTO=y, PROJECTION_RTTHREAD_AA_TCP=y |
+| Both | Enable both protocols | Enable both SDKs, RTCARPLAY_AUTO_CONNECT, RTCARPLAY_VIDEO and PROJECTION_RTTHREAD_AA_TCP |
+
+For Android Auto alone set RTAA_ROOT and RTAA_MBEDTLS_SOURCE on Linux. The headless service needs only the Android Auto SDK and TLS. Local ALSA, MPP and LVGL use shared media code from RTCP_ROOT. On RT-Thread use the sample entry point with MPP, H.264, display, CE, DFS, lwIP and FinSH enabled. Enable PROJECTION_RTTHREAD_AA_USB for CherryUSB AOA. Provide device credentials and trust policy under /data/androidauto. Use aa_video start IPV4 PORT or aa_video usb BUS HUB PORT, then aa_video stop. Standalone RT-Thread supports TCP and USB video. The current wireless bootstrap, sound, touch and reference launcher depend on the combined integration.
+
+## Other receivers
+
+Each provider owns its protocol, authentication, transport and teardown. Acquire the shared device before opening media and input. Stop callbacks and drain workers before release.
+
+- Linux consumes additional CMake projects through PROJECTION_PROVIDER_DIRS (semicolon-separated paths). Both built-ins can be OFF. Link projection::owner directly or import it with find_package(projection-owner CONFIG REQUIRED). Use [projection_linux_acquire](include/projection/linux_owner.h) with PROJECTION_DEFAULT_DIRECTORY for the default services. Close the returned descriptor on shutdown. Use the same private directory across providers for a custom seat.
+- RT-Thread adds the provider sources in the host SConscript. Use [projection_owner_acquire](include/projection/rtthread_owner.h) on a worker and check for a nonzero token. Release it once using projection_owner_release. The automatic CarPlay manager suspends discovery during this interval. The Android Auto worker uses this same API. With automatic connection disabled the host coordinates manual CarPlay sessions.
+
 ## Linux HMI
 
 Install just the local IPC clients and command-line tools. Either client can be selected independently.
@@ -33,7 +50,7 @@ Enable PROJECTION_ANDROIDAUTO and supply RTAA_ROOT for [rt-androidauto](https://
 Start from a D213 hardware profile in [luban-lite-carplay](https://github.com/boa-z/luban-lite-carplay). It supplies the wireless, USB, lwIP, audio and MPP dependencies. The tested RT-Thread protocol SDK revision is 61ddfd20dd9a95afeba6ebe4d8bedcf29a8c7bff.
 
 1. Place this checkout at application/rt-thread/projection/runtime. Copy the three [example files](examples/rtthread) into application/rt-thread/projection. For a different application name, change the source path in its Kconfig.
-2. Select the application in your board profile. Enable RTCARPLAY_USB_HOST and RTCARPLAY_AUTO_CONNECT. The example runs without LVGL. Select wireless and media features for your hardware. Configure MFi and storage on the board.
+2. Select the application in your board profile. For CarPlay enable RTCARPLAY_USB_HOST and RTCARPLAY_AUTO_CONNECT. The example runs without LVGL. Select wireless and media features for your hardware. Configure MFi and storage on the board.
 3. Build from the SDK root with scons -j8. The runtime SConscript includes the protocol library once and leaves main() to the host. RTCARPLAY_DIR can override its path relative to the application directory.
 4. Start the [connection manager](app/connection_manager.h) once. Read snapshots with carplay_connection_status and submit requests through the manager. The receiver worker owns the session. For manual control use [carplay_app.h](app/carplay_app.h) with automatic connection disabled.
 

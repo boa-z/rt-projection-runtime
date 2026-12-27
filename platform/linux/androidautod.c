@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 #include "aa_runtime.h"
-#include "projection_lock.h"
+#include "projection/linux_owner.h"
 #include "rtaa/linux_socket.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -387,7 +387,7 @@ int main(int argc, char **argv)
         return 1;
     runtime.state.generation |= 1;
     int owner = -1;
-    if (!strcmp(runtime.path, AA_SOCKET_DEFAULT) && (owner = lock_directory(default_state_directory)) < 0)
+    if (!strcmp(runtime.path, AA_SOCKET_DEFAULT) && (owner = projection_linux_acquire(PROJECTION_DEFAULT_DIRECTORY)) < 0)
     {
         perror("androidautod projection owner");
         return 1;

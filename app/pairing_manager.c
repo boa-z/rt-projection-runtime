@@ -35,7 +35,7 @@ bool carplay_pair_filename_allowed(const char *name)
     return true;
 }
 static int scan_files(bool usb_only, const char *directory, carplay_pair_file_t *files,
-                            unsigned capacity, unsigned *count, bool *more)
+                      unsigned capacity, unsigned *count, bool *more)
 {
     if (!directory || !files || !count || !more)
         return RTCP_EINVAL;

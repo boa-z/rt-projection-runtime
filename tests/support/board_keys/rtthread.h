@@ -7,11 +7,11 @@ typedef void *rt_thread_t;
 typedef int rt_err_t;
 typedef size_t rt_size_t;
 typedef uint32_t rt_uint32_t;
-#define RT_EOK             0
-#define RT_ENOSYS          2
-#define RT_ENOMEM          3
+#define RT_EOK                 0
+#define RT_ENOSYS              2
+#define RT_ENOMEM              3
 #define RT_DEVICE_OFLAG_RDONLY 1
-#define INIT_APP_EXPORT(fn) static int (* const test_init_##fn)(void) __attribute__((used)) = fn
+#define INIT_APP_EXPORT(fn)    static int (   *const test_init_##fn)(void) __attribute__((used)) = fn
 uint32_t rt_tick_get_millisecond(void);
 int rt_kprintf(const char *, ...);
 void rt_thread_mdelay(int);

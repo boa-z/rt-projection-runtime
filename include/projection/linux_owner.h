@@ -6,12 +6,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static const char default_state_directory[] = "/var/lib/carplay";
+/* Services sharing a display and input route must use the same directory.
+ * Hold the returned descriptor through worker shutdown and close it once.
+ * Returns -1 with errno set on contention or failure. */
+#define PROJECTION_DEFAULT_DIRECTORY "/var/lib/carplay"
 
-static inline int lock_directory(const char *directory)
+static inline int projection_linux_acquire(const char *directory)
 {
     struct stat properties;
-    if (directory[0] != '/')
+    if (!directory || directory[0] != '/')
     {
         errno = EINVAL;
         return -1;

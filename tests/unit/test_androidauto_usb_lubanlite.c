@@ -37,11 +37,10 @@ int rt_kprintf(const char *fmt, ...)
     (void)fmt;
     return 0;
 }
-static uint64_t clock_us(void)
+uint64_t projection_now_us(void)
 {
     return (uint64_t)clock_ms * 1000;
 }
-const struct rtcp_os rtcp_os_rtthread = { .now_us = clock_us };
 
 int projection_usb_control(void *port, uint8_t type, uint8_t request, uint16_t value, uint16_t index,
                            uint8_t *data, uint16_t length, uint32_t timeout)

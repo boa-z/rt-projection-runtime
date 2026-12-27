@@ -28,8 +28,7 @@
 
 #include "artinchip_fb.h"
 #include "mpp_decoder.h"
-#include "rtcp/rtcp.h"
-#include "rtcp_rtthread.h"
+#include "projection_lubanlite.h"
 
 #define TAG "carplay-vid"
 
@@ -266,10 +265,10 @@ static int video_set_display_observer_owned(carplay_video_display_cb_t callback,
                                             void *context)
 {
     if (s_sink.running || s_sink.thread_running || s_sink.lock != NULL)
-        return RTCP_ESTATE;
+        return PROJECTION_ESTATE;
     s_display_observer = callback;
     s_display_context = context;
-    return RTCP_OK;
+    return PROJECTION_OK;
 }
 
 /* ------------------------------------------------------------------ */
@@ -648,7 +647,7 @@ static bool present_timed(video_sink_t *sink, const struct mpp_frame *frame, boo
 static void commit_scanout(video_sink_t *sink, const struct mpp_frame *frame)
 {
     uint32_t arrival_ms = (uint32_t)((uint64_t)frame->pts >> 32U);
-    unsigned elapsed_ms = ((uint32_t)rtcp_os_rtthread.now_ms() - arrival_ms) & INT32_MAX;
+    unsigned elapsed_ms = ((uint32_t)(projection_now_us() / 1000U) - arrival_ms) & INT32_MAX;
     if (sink->have_frame)
         (void)mpp_decoder_put_frame(sink->decoder, &sink->held);
     sink->held = *frame;
@@ -992,7 +991,7 @@ static int create_decoder(video_sink_t *sink)
     if (sink->decoder == NULL)
     {
         rt_kprintf("[" TAG "] cannot create the H.264 decoder\n");
-        return RTCP_ENOMEM;
+        return PROJECTION_ENOMEM;
     }
     struct decode_config config;
     memset(&config, 0, sizeof(config));
@@ -1007,9 +1006,9 @@ static int create_decoder(video_sink_t *sink)
         rt_kprintf("[" TAG "] decoder init failed: %d\n", ret);
         mpp_decoder_destory(sink->decoder);
         sink->decoder = NULL;
-        return RTCP_EIO;
+        return PROJECTION_EIO;
     }
-    return RTCP_OK;
+    return PROJECTION_OK;
 }
 
 /* Called from the sink thread only. */
@@ -1021,7 +1020,7 @@ static bool recreate_decoder(video_sink_t *sink)
         mpp_decoder_destory(sink->decoder);
     sink->decoder = NULL;
     ++sink->decoder_resets;
-    if (create_decoder(sink) != RTCP_OK)
+    if (create_decoder(sink) != PROJECTION_OK)
     {
         ++sink->decode_errors;
         rt_kprintf("[" TAG "] decoder reset failed\n");
@@ -1252,9 +1251,9 @@ static int video_start_owned(uint16_t display_width, uint16_t display_height)
 {
     video_sink_t *sink = &s_sink;
     if (sink->running || sink->thread_running || sink->lock != NULL)
-        return RTCP_ESTATE;
+        return PROJECTION_ESTATE;
     if (display_width == 0U || display_height == 0U)
-        return RTCP_EINVAL;
+        return PROJECTION_EINVAL;
 
     memset(sink, 0, sizeof(*sink));
     sink->display_width = display_width;
@@ -1267,7 +1266,7 @@ static int video_start_owned(uint16_t display_width, uint16_t display_height)
     if (sink->fb == NULL)
     {
         rt_kprintf("[" TAG "] aicfb device not found\n");
-        return RTCP_ENOENT;
+        return PROJECTION_ENOENT;
     }
 
     struct aicfb_screeninfo screen;
@@ -1290,7 +1289,7 @@ static int video_start_owned(uint16_t display_width, uint16_t display_height)
     unsigned vsync_sequence;
     sink->async_scanout = rt_device_control(sink->fb, AICFB_GET_VSYNC_SEQUENCE, &vsync_sequence) >= 0;
     int ret = create_decoder(sink);
-    if (ret != RTCP_OK)
+    if (ret != PROJECTION_OK)
         return ret;
 
     sink->wake = rt_sem_create("cvid", 0, RT_IPC_FLAG_FIFO);
@@ -1305,7 +1304,7 @@ static int video_start_owned(uint16_t display_width, uint16_t display_height)
         sink->lock = NULL;
         mpp_decoder_destory(sink->decoder);
         sink->decoder = NULL;
-        return RTCP_ENOMEM;
+        return PROJECTION_ENOMEM;
     }
 
     sink->stop = false;
@@ -1322,7 +1321,7 @@ static int video_start_owned(uint16_t display_width, uint16_t display_height)
         (void)rt_mutex_delete(sink->lock);
         sink->wake = NULL;
         sink->lock = NULL;
-        return RTCP_ENOMEM;
+        return PROJECTION_ENOMEM;
     }
     /* Publish worker ownership before startup: stop may run before the new
      * thread is first scheduled and must still wait for its final access. */
@@ -1339,16 +1338,16 @@ static int video_start_owned(uint16_t display_width, uint16_t display_height)
         (void)rt_mutex_delete(sink->lock);
         sink->wake = NULL;
         sink->lock = NULL;
-        return RTCP_EIO;
+        return PROJECTION_EIO;
     }
-    return RTCP_OK;
+    return PROJECTION_OK;
 }
 
 static int video_stop_owned(void)
 {
     video_sink_t *sink = &s_sink;
     if (!sink->running && sink->lock == NULL && !sink->thread_running)
-        return RTCP_OK;
+        return PROJECTION_OK;
     sink->running = false; /* stop accepting new NALs */
     sink->stop = true;
     if (sink->wake != NULL)
@@ -1356,9 +1355,9 @@ static int video_stop_owned(void)
     for (unsigned waited = 0; sink->thread_running && waited < 3000U; waited += 10U)
         rt_thread_mdelay(10);
     if (sink->thread_running)
-        return RTCP_ETIMEDOUT;
+        return PROJECTION_ETIMEDOUT;
     if (!retire_scanout(sink))
-        return RTCP_EIO;
+        return PROJECTION_EIO;
 
     while (sink->tail != sink->head)
     {
@@ -1385,7 +1384,7 @@ static int video_stop_owned(void)
     sink->thread = NULL;
     if (s_display_observer != NULL)
         s_display_observer(false, s_display_context);
-    return RTCP_OK;
+    return PROJECTION_OK;
 }
 
 static bool video_is_running_owned(void)
@@ -1460,7 +1459,7 @@ int carplay_video_sink_set_display_observer(carplay_video_display_cb_t callback,
                                             void *context)
 {
     if (atomic_flag_test_and_set(&s_video_lifecycle))
-        return RTCP_ESTATE;
+        return PROJECTION_ESTATE;
     video_retire_readers();
     int result = video_set_display_observer_owned(callback, context);
     video_lifecycle_leave();
@@ -1470,7 +1469,7 @@ int carplay_video_sink_set_display_observer(carplay_video_display_cb_t callback,
 int carplay_video_sink_start(uint16_t width, uint16_t height)
 {
     if (atomic_flag_test_and_set(&s_video_lifecycle))
-        return RTCP_ESTATE;
+        return PROJECTION_ESTATE;
     video_retire_readers();
     int result = video_start_owned(width, height);
     video_lifecycle_leave();
@@ -1480,11 +1479,11 @@ int carplay_video_sink_start(uint16_t width, uint16_t height)
 int carplay_video_sink_stop(void)
 {
     if (atomic_flag_test_and_set(&s_video_lifecycle))
-        return RTCP_ESTATE;
+        return PROJECTION_ESTATE;
     if (s_sink.thread_running && s_sink.thread == rt_thread_self())
     {
         atomic_flag_clear(&s_video_lifecycle);
-        return RTCP_ESTATE;
+        return PROJECTION_ESTATE;
     }
     video_retire_readers();
     int result = video_stop_owned();
@@ -1496,7 +1495,7 @@ void carplay_video_sink_frame(bool configuration, const uint8_t *annex_b,
                               size_t length, uint64_t timestamp, void *context)
 {
     (void)context;
-    carplay_video_sink_frame_at(configuration, annex_b, length, timestamp, rtcp_os_rtthread.now_us());
+    carplay_video_sink_frame_at(configuration, annex_b, length, timestamp, projection_now_us());
 }
 
 bool carplay_video_sink_frame_at(bool configuration, const uint8_t *annex_b,
@@ -1614,7 +1613,7 @@ static int play_h264_file(const char *path)
     if (!carplay_video_sink_is_running())
     {
         int result = carplay_video_sink_start(1280U, 480U);
-        if (result != RTCP_OK)
+        if (result != PROJECTION_OK)
         {
             rt_kprintf("[" TAG "] cannot start the sink: %d\n", result);
             return result;
@@ -1628,7 +1627,7 @@ static int play_h264_file(const char *path)
         rt_kprintf("[" TAG "] cannot open %s\n", path);
         if (started_here)
             carplay_video_sink_stop();
-        return RTCP_ENOENT;
+        return PROJECTION_ENOENT;
     }
     uint8_t *carry = malloc(VIDEO_TEST_CARRY_BYTES);
     if (carry == NULL)
@@ -1636,7 +1635,7 @@ static int play_h264_file(const char *path)
         fclose(file);
         if (started_here)
             carplay_video_sink_stop();
-        return RTCP_ENOMEM;
+        return PROJECTION_ENOMEM;
     }
 
     size_t carry_len = 0U;
@@ -1704,7 +1703,7 @@ static int play_h264_file(const char *path)
     rt_kprintf("[" TAG "] played %s: %u batches, %u bytes, decoder %u NALs/%u frames, dropped %u, errors %u\n",
                path, fed_batches, (unsigned)fed_bytes, nals, frames, dropped,
                errors);
-    return RTCP_OK;
+    return PROJECTION_OK;
 }
 
 static int cmd_carplay_video_owned(int argc, char **argv)
@@ -1718,7 +1717,7 @@ static int cmd_carplay_video_owned(int argc, char **argv)
     if (strcmp(argv[1], "status") != 0)
     {
         rt_kprintf("[" TAG "] launcher owns video; manual mutation unavailable\n");
-        return RTCP_ESTATE;
+        return PROJECTION_ESTATE;
     }
 #endif
     if (strcmp(argv[1], "start") == 0)
@@ -1738,7 +1737,7 @@ static int cmd_carplay_video_owned(int argc, char **argv)
     if (strcmp(argv[1], "status") == 0)
     {
         if (!video_read_enter())
-            return RTCP_ESTATE;
+            return PROJECTION_ESTATE;
         unsigned nals = 0U, frames = 0U, dropped = 0U, errors = 0U;
         video_stats_owned(&nals, &frames, &dropped, &errors);
         rt_kprintf("[" TAG "] %s, pending %u, NALs %u, frames %u, dropped %u, errors %u\n",
@@ -1794,7 +1793,7 @@ static int cmd_carplay_video_owned(int argc, char **argv)
 static int cmd_carplay_video(int argc, char **argv)
 {
     if (atomic_flag_test_and_set(&s_video_shell))
-        return RTCP_ESTATE;
+        return PROJECTION_ESTATE;
     int result = cmd_carplay_video_owned(argc, argv);
     atomic_flag_clear(&s_video_shell);
     return result;

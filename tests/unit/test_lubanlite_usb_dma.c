@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE            200809L
 #define RTCP_USB_TRACE_IN_TIMEOUTS 1
 /* Compile the actual application port, including its DMA submission helpers. */
+#include "../../platform/projection_usb_lubanlite.c"
 #include "../../platform/rtcp_usb_lubanlite.c"
 #include <assert.h>
 #include <stdlib.h>
@@ -478,7 +479,7 @@ int main(void)
     kill_error = -USB_ERR_TIMEOUT;
     delayed_completion = true;
     ep.bEndpointAddress = 0x85;
-    assert(dma_transfer_owned(&h, &ep, NULL, unaligned, 1, 100, &pipe, pipe.generation, true) == 1);
+    assert(projection_usb_transfer(&h, &ep, NULL, unaligned, 1, 100, &pipe, pipe.generation, true) == 1);
     assert(!delayed_completion && unaligned[0] == 0xab && pipe.data_toggle == 1);
     pipe.data_toggle = 0;
     clean();

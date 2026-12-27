@@ -6,14 +6,14 @@
 
 typedef enum
 {
-    CARPLAY_PREF_LANGUAGE,   /* 0 english, 1 simplified chinese */
-    CARPLAY_PREF_THEME,      /* 0 light, 1 dark */
-    CARPLAY_PREF_DISPLAY,    /* carplay_display_mode_t */
-    CARPLAY_PREF_WIRELESS,   /* 0 disabled, 1 enabled */
-    CARPLAY_PREF_MIC_MUTED,  /* 0 enabled, 1 muted */
-    CARPLAY_PREF_VOLUME,     /* 0..100 percent of the local mixer */
-    CARPLAY_PREF_BRIGHTNESS, /* 5..100 percent of the panel PWM */
-    CARPLAY_PREF_HIGH_FPS,   /* 0 = 30 fps, 1 = 60 fps */
+    CARPLAY_PREF_LANGUAGE,     /* 0 english, 1 simplified chinese */
+    CARPLAY_PREF_THEME,        /* 0 light, 1 dark */
+    CARPLAY_PREF_DISPLAY,      /* carplay_display_mode_t */
+    CARPLAY_PREF_WIRELESS,     /* 0 disabled, 1 enabled */
+    CARPLAY_PREF_MIC_MUTED,    /* 0 enabled, 1 muted */
+    CARPLAY_PREF_VOLUME,       /* 0..100 percent of the local mixer */
+    CARPLAY_PREF_BRIGHTNESS,   /* 5..100 percent of the panel PWM */
+    CARPLAY_PREF_HIGH_FPS,     /* 0 = 30 fps, 1 = 60 fps */
     CARPLAY_PREF_BUTTON_UP,    /* carplay_button_action_t */
     CARPLAY_PREF_BUTTON_DOWN,  /* carplay_button_action_t */
     CARPLAY_PREF_BUTTON_LEFT,  /* carplay_button_action_t */

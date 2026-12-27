@@ -14,8 +14,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "projection_status.h"
+
 /* Starts the decoder and takes over the video layer.  Returns 0 on success,
- * a negative RTCP error otherwise.  Safe to call again after stop(). */
+ * a negative video error otherwise.  Safe to call again after stop(). */
 int carplay_video_sink_start(uint16_t display_width, uint16_t display_height);
 
 /* Optional host display policy. Register/unregister only while stopped, with
@@ -29,9 +31,9 @@ typedef void (*carplay_video_display_cb_t)(bool active, void *context);
 int carplay_video_sink_set_display_observer(carplay_video_display_cb_t, void *);
 
 /* Ordinary-thread lifecycle calls serialize with a nonblocking gate. Contention
- * or worker self-join returns RTCP_ESTATE. Stop retires accepted queue/query
- * calls, then waits up to three seconds for the decoder. RTCP_ETIMEDOUT retains
- * all decoder/frame/display resources. RTCP_EIO retains those resources when
+ * or worker self-join returns PROJECTION_ESTATE. Stop retires accepted queue/query
+ * calls, then waits up to three seconds for the decoder. PROJECTION_ETIMEDOUT retains
+ * all decoder/frame/display resources. PROJECTION_EIO retains those resources when
  * layer disable/vsync fails; retry stop before restart or releasing
  * the observer context. Success disables video and notifies host policy.
  * Lifecycle calls must not run from device/display callbacks. */

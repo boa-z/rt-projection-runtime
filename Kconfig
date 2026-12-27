@@ -4,9 +4,18 @@ menu "Projection runtime"
     depends on KERNEL_RTTHREAD && LPKG_USING_MBEDTLS
     depends on RT_USING_LWIP && RT_LWIP_TCP && RT_LWIP_UDP
 
+config PROJECTION_CARPLAY
+    bool "CarPlay receiver and Luban-Lite integration"
+    default y
+    help
+      Disable for independent Android Auto TCP video or a custom receiver.
+      The reference LVGL launcher requires this integration.
+
 config PROJECTION_RTTHREAD_AA_TCP
     bool "Android Auto TCP video receiver (MSH, experimental)"
-    depends on RTAA_PORT_LWIP_SOCKET && RTCARPLAY_AUTO_CONNECT && RTCARPLAY_VIDEO && RT_USING_FINSH && RT_USING_DFS && AIC_CE_DRV
+    depends on RTAA_PORT_LWIP_SOCKET && RT_USING_FINSH && RT_USING_DFS && AIC_CE_DRV
+    depends on LPKG_MPP && AIC_MPP_H264_DEC_ENABLE && AIC_DE_DRV
+    depends on !PROJECTION_CARPLAY || (RTCARPLAY_AUTO_CONNECT && RTCARPLAY_VIDEO)
     default n
     help
       Use an explicitly selected, already reachable head-unit server, pinned
@@ -15,11 +24,14 @@ config PROJECTION_RTTHREAD_AA_TCP
 
 config PROJECTION_RTTHREAD_AA_USB
     bool "Android Auto wired receiver on a selected CherryUSB port"
-    depends on PROJECTION_RTTHREAD_AA_TCP && LPKG_RT_CARPLAY_LUBANLITE_USB && RTCARPLAY_USB_HOST
+    depends on PROJECTION_RTTHREAD_AA_TCP && LPKG_CHERRYUSB_HOST
+    depends on !PROJECTION_CARPLAY || (LPKG_RT_CARPLAY_LUBANLITE_USB && RTCARPLAY_USB_HOST)
     default n
     help
       Arm a physical connector with aa_video usb BUS HUB PORT and attach
       the phone. Uses the existing receiver, display and audio session.
+
+if PROJECTION_CARPLAY
 
 config PROJECTION_RTTHREAD_AA_WIRELESS
     bool "Android Auto Bluetooth and Wi-Fi bootstrap (MSH, experimental)"
@@ -446,4 +458,5 @@ config RTCARPLAY_MFI_I2C_ADDR
     default 0x10
     depends on RTCARPLAY_MFI
 
+endif # PROJECTION_CARPLAY
 endmenu

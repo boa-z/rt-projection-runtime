@@ -6,6 +6,7 @@
 #ifndef VIDEO_SINK_SOURCE
 #define VIDEO_SINK_SOURCE "../../platform/video_sink_lubanlite.c"
 #endif
+#define RTCARPLAY_SDK_INTEGRATION
 #include VIDEO_SINK_SOURCE
 
 static unsigned slots, decoded, destroyed, delays;

@@ -272,7 +272,7 @@ void carplay_video_sink_stats(unsigned *n, unsigned *f, unsigned *d, unsigned *e
     {
         if (f)
             *f = (radio_mode == 2 && now_ms >= 1000) ||
-                 (radio_mode == 7 && now_ms >= 1000 && now_ms < 3000)
+                         (radio_mode == 7 && now_ms >= 1000 && now_ms < 3000)
                      ? 1
                      : 0;
         if (d)

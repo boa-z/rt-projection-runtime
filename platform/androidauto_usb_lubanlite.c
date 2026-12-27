@@ -4,7 +4,7 @@
 #include "usbh_core.h"
 #include "androidauto_aoa.h"
 #include "androidauto_usb_lubanlite.h"
-#include "rtcp_rtthread.h"
+#include "projection_lubanlite.h"
 
 static struct
 {
@@ -30,7 +30,7 @@ INIT_PREV_EXPORT(init_lock);
 static uint64_t now_ms(void *context)
 {
     (void)context;
-    return rtcp_os_rtthread.now_us() / 1000;
+    return projection_now_us() / 1000;
 }
 
 static bool selected(const struct usbh_hubport *port)

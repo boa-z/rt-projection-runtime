@@ -15,7 +15,7 @@
  * On any failure the whole output is zeroed and false is returned, so a
  * caller that ignores the result never consumes stale stack bytes.
  */
-#include "rtcp_lubanlite.h"
+#include "projection_lubanlite.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -25,8 +25,6 @@
 #include <rtconfig.h>
 #endif
 #endif
-
-#include "rtcp/rtcp.h"
 
 #if defined(AIC_CE_DRV) && defined(DRIVER_HAL_EN)
 
