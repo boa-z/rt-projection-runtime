@@ -25,6 +25,8 @@ src = Glob('app/carplay_app.c') + Glob('app/receiver_session.c') + Glob('app/pho
 if GetDepend('RTCARPLAY_DEMO_LAUNCHER'):
     if not GetDepend('PROJECTION_EXTERNAL_VIDEO'):
         src += Glob('platform/artinchip/lubanlite/video_layer_policy.c')
+    else:
+        src += Glob('ui/video_layer_policy.c')
     # Real local backends used by the Settings page; both compile to a
     # disabled stub when the image has no audio/PWM driver.
     src += Glob('platform/audio_volume_rtthread.c')

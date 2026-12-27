@@ -7,6 +7,9 @@
 #define VIDEO_SINK_SOURCE "../../platform/artinchip/lubanlite/video.c"
 #endif
 #define RTCARPLAY_SDK_INTEGRATION
+#include "rtcp/rtcp.h"
+#include "rtcp_rtthread.h"
+#include "../../platform/video_core_rtthread.c"
 #include VIDEO_SINK_SOURCE
 #include "../../platform/video_sink_rtthread.c"
 
@@ -55,6 +58,11 @@ static uint64_t receiver_now_us(void)
 {
     return receiver_now_ms() * 1000U;
 }
+uint64_t projection_now_us(void)
+{
+    return receiver_now_us();
+}
+
 const struct rtcp_os rtcp_os_rtthread = {
     .now_ms = receiver_now_ms,
     .now_us = receiver_now_us,
@@ -346,6 +354,9 @@ static void display_event(bool active, void *context)
 static void reset(void)
 {
     memset(&s_sink, 0, sizeof(s_sink));
+    active = true;
+    retiring = false;
+    atomic_store(&displayed, false);
     s_sink.running = true;
     s_sink.fb = (rt_device_t)(uintptr_t)1;
     s_sink.lock = (rt_mutex_t)(uintptr_t)1;
@@ -411,6 +422,7 @@ int main(int argc, char **argv)
     assert(carplay_fusion_set_mode(CARPLAY_FUSION) == RTCP_OK);
 
     reset(); /* Phone viewport size differs from physical framebuffer size. */
+    active = false;
     memset(&s_sink, 0, sizeof(s_sink));
     lifecycle = true;
     assert(carplay_video_sink_start(768, 600) == RTCP_OK);
@@ -506,7 +518,7 @@ int main(int argc, char **argv)
     s_sink.have_frame = true;
     s_sink.held.id = 77;
 #if defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
-    rtcp_display_rect_t gap_viewport;
+    projection_display_rect_t gap_viewport;
     (void)carplay_fusion_video_target(s_sink.panel_width, s_sink.panel_height,
                                       &gap_viewport, &s_sink.fusion_generation);
 #endif
@@ -761,6 +773,7 @@ int main(int argc, char **argv)
     assert(recreate_decoder(&s_sink) && destroyed == 1 && return_count == 2);
 
     reset(); /* Immediate stop must join a worker not yet scheduled. */
+    active = false;
     memset(&s_sink, 0, sizeof(s_sink));
     lifecycle = true;
     assert(carplay_video_sink_set_display_observer(display_event, &visible_events) == RTCP_OK);

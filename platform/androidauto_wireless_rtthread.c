@@ -11,7 +11,7 @@
 #include "rtaa/wireless.h"
 #include "rtcp/rtcp.h"
 #include "rtcp_board.h"
-#include "rtcp_rtthread.h"
+#include "projection_rtthread.h"
 
 enum
 {
@@ -34,7 +34,7 @@ void androidauto_wireless_pairing_reply(uint32_t request, bool accept)
 static uint64_t now_ms(void *context)
 {
     (void)context;
-    return rtcp_os_rtthread.now_us() / 1000U;
+    return projection_now_us() / 1000U;
 }
 
 static int read_rfcomm(void *context, uint8_t *data, size_t size, uint32_t timeout)
@@ -140,7 +140,7 @@ int androidauto_wireless_open(rtaa_lwip_socket *owner, rtaa_transport *out, bool
 {
     static const char hex[] = "0123456789abcdef";
     uint8_t entropy[16];
-    if (!rtcp_lubanlite_random(entropy, sizeof(entropy)))
+    if (!projection_random(entropy, sizeof(entropy)))
         return RTAA_ESECURITY;
     char key[2 * sizeof(entropy) + 1];
     for (size_t index = 0; index < sizeof(entropy); ++index)

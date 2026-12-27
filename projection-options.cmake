@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+function(projection_option name legacy description)
+    option(${legacy} "${description}" OFF)
+    if(DEFINED ${name})
+        set(${legacy} "${${name}}" PARENT_SCOPE)
+    else()
+        set(${name} "${${legacy}}" PARENT_SCOPE)
+    endif()
+endfunction()
+
+projection_option(PROJECTION_VIDEO_AIC_MPP CARPLAY_AIC_MPP "Use ArtInChip MPP and framebuffer")
+projection_option(PROJECTION_AUDIO_ALSA CARPLAY_ALSA "Use ALSA playback and capture")
+projection_option(PROJECTION_USB CARPLAY_USB "Use Linux USB host transport")
+projection_option(PROJECTION_BT_BLUEZ CARPLAY_BLUEZ "Use BlueZ Classic transport")
+projection_option(PROJECTION_UI_LVGL CARPLAY_LVGL "Use the LVGL launcher")

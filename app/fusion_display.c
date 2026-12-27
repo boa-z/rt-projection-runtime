@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "fusion_display.h"
-#include "rtcp/input.h"
-#include "rtcp/rtcp.h"
+#include "projection/status.h"
 #include <string.h>
 
 #ifdef RTCARPLAY_FUSION_POSIX
@@ -47,7 +46,7 @@ typedef struct
 } fusion_contact_t;
 
 static fusion_contact_t contacts[PROJECTION_TOUCH_CONTACTS];
-static unsigned touch_limit = RTCP_TOUCH_CONTACTS;
+static unsigned touch_limit = PROJECTION_DEFAULT_CONTACTS;
 
 static void advance(uint32_t *value)
 {
@@ -102,13 +101,13 @@ const char *carplay_fusion_mode_name(carplay_display_mode_t mode)
 int carplay_fusion_init(uint16_t width, uint16_t height)
 {
     if (width < 512 || height < 320)
-        return RTCP_EINVAL;
+        return PROJECTION_EINVAL;
     fusion_guard_t guard = fusion_lock();
-    int result = RTCP_OK;
+    int result = PROJECTION_OK;
     if (state.initialized)
     {
         if (state.width != width || state.height != height)
-            result = RTCP_ESTATE;
+            result = PROJECTION_ESTATE;
     }
     else
     {
@@ -121,9 +120,9 @@ int carplay_fusion_init(uint16_t width, uint16_t height)
 int carplay_fusion_set_mode(carplay_display_mode_t mode)
 {
     if ((unsigned)mode > CARPLAY_LOCAL)
-        return RTCP_EINVAL;
+        return PROJECTION_EINVAL;
     fusion_guard_t guard = fusion_lock();
-    int result = state.initialized ? RTCP_OK : RTCP_ESTATE;
+    int result = state.initialized ? PROJECTION_OK : PROJECTION_ESTATE;
     if (!result && state.requested != mode)
     {
         state.requested = mode;
@@ -157,12 +156,12 @@ void carplay_fusion_snapshot(uint32_t now, carplay_fusion_snapshot_t *out)
 int carplay_fusion_set_vehicle(const carplay_vehicle_sample_t *sample)
 {
     if (!sample || sample->battery_percent > 100 || !memchr(sample->gear, 0, sizeof(sample->gear)))
-        return RTCP_EINVAL;
+        return PROJECTION_EINVAL;
     for (unsigned i = 0; i < sizeof(sample->gear) && sample->gear[i]; ++i)
         if ((uint8_t)sample->gear[i] < 32 || (uint8_t)sample->gear[i] > 126)
-            return RTCP_EINVAL;
+            return PROJECTION_EINVAL;
     fusion_guard_t guard = fusion_lock();
-    int result = state.initialized ? RTCP_OK : RTCP_ESTATE;
+    int result = state.initialized ? PROJECTION_OK : PROJECTION_ESTATE;
     if (!result)
     {
         state.vehicle = *sample;
@@ -180,7 +179,7 @@ void carplay_fusion_use_simulated(void)
 }
 
 bool carplay_fusion_video_target(uint16_t width, uint16_t height,
-                                 rtcp_display_rect_t *rect, uint32_t *generation)
+                                 projection_display_rect_t *rect, uint32_t *generation)
 {
     if (!rect || !generation || !width || !height)
         return false;
@@ -190,7 +189,7 @@ bool carplay_fusion_video_target(uint16_t width, uint16_t height,
     {
         if (width != state.width || height != state.height)
         {
-            state.error = RTCP_EINVAL;
+            state.error = PROJECTION_EINVAL;
             if (state.requested != CARPLAY_LOCAL)
             {
                 state.requested = CARPLAY_LOCAL;
@@ -198,7 +197,7 @@ bool carplay_fusion_video_target(uint16_t width, uint16_t height,
                 advance(&state.touch_epoch);
             }
         }
-        *rect = (rtcp_display_rect_t){ .width = width, .height = height };
+        *rect = (projection_display_rect_t){ .width = width, .height = height };
         if (state.requested == CARPLAY_FUSION)
             rect->width = (uint16_t)(width - state.local_width);
         *generation = state.generation;
@@ -207,7 +206,7 @@ bool carplay_fusion_video_target(uint16_t width, uint16_t height,
     return ready;
 }
 
-void carplay_fusion_video_latched(const rtcp_display_rect_t *rect, uint16_t width,
+void carplay_fusion_video_latched(const projection_display_rect_t *rect, uint16_t width,
                                   uint16_t height, uint32_t generation, uint32_t now,
                                   bool new_frame)
 {
@@ -256,7 +255,7 @@ void carplay_fusion_display_error(int error)
 static carplay_fusion_touch_t release_contact(fusion_contact_t *contact, bool wait_for_up)
 {
     carplay_fusion_touch_t action = contact->held;
-    action.phase = RTCP_TOUCH_UP;
+    action.phase = PROJECTION_TOUCH_UP;
     if (wait_for_up)
         contact->blocked = true;
     else
@@ -267,7 +266,7 @@ static carplay_fusion_touch_t release_contact(fusion_contact_t *contact, bool wa
 void carplay_fusion_set_touch_limit(unsigned limit)
 {
     fusion_guard_t guard = fusion_lock();
-    unsigned next = limit && limit <= PROJECTION_TOUCH_CONTACTS ? limit : RTCP_TOUCH_CONTACTS;
+    unsigned next = limit && limit <= PROJECTION_TOUCH_CONTACTS ? limit : PROJECTION_DEFAULT_CONTACTS;
     if (touch_limit != next)
     {
         touch_limit = next;
@@ -297,7 +296,7 @@ carplay_fusion_touch_t carplay_fusion_cancel_touch(void)
 carplay_fusion_touch_t carplay_fusion_touch(uint8_t phase, uint16_t id, uint16_t x, uint16_t y)
 {
     carplay_fusion_touch_t action = { 0 };
-    if (phase != RTCP_TOUCH_DOWN && phase != RTCP_TOUCH_MOVE && phase != RTCP_TOUCH_UP)
+    if (phase != PROJECTION_TOUCH_DOWN && phase != PROJECTION_TOUCH_MOVE && phase != PROJECTION_TOUCH_UP)
         return action;
     fusion_guard_t guard = fusion_lock();
     fusion_contact_t *contact = NULL;
@@ -320,13 +319,13 @@ carplay_fusion_touch_t carplay_fusion_touch(uint8_t phase, uint16_t id, uint16_t
     }
     if (contact && contact->blocked)
     {
-        if (phase == RTCP_TOUCH_UP)
+        if (phase == PROJECTION_TOUCH_UP)
             *contact = (fusion_contact_t){ 0 };
         goto done;
     }
     if (contact && contact->epoch != state.touch_epoch)
     {
-        action = release_contact(contact, phase != RTCP_TOUCH_UP);
+        action = release_contact(contact, phase != PROJECTION_TOUCH_UP);
         goto done;
     }
     if (!state.initialized)
@@ -334,15 +333,15 @@ carplay_fusion_touch_t carplay_fusion_touch(uint8_t phase, uint16_t id, uint16_t
     if (x >= state.width || y >= state.height)
     {
         if (contact)
-            action = release_contact(contact, phase != RTCP_TOUCH_UP);
+            action = release_contact(contact, phase != PROJECTION_TOUCH_UP);
         goto done;
     }
     uint16_t px = x, py = y;
     bool phone = state.video_active && state.video_generation == state.generation &&
-                 effective() != CARPLAY_LOCAL && rtcp_display_map_point(&state.video_rect, state.logical_width, state.logical_height, x, y, &px, &py);
+                 effective() != CARPLAY_LOCAL && projection_display_map_point(&state.video_rect, state.logical_width, state.logical_height, x, y, &px, &py);
     if (!contact)
     {
-        if (!free_slot || phase != RTCP_TOUCH_DOWN)
+        if (!free_slot || phase != PROJECTION_TOUCH_DOWN)
             goto done;
         if (phone && active_owner != CARPLAY_TOUCH_LOCAL && phone_contacts < touch_limit)
         {
@@ -362,14 +361,14 @@ carplay_fusion_touch_t carplay_fusion_touch(uint8_t phase, uint16_t id, uint16_t
     }
     if (contact->held.owner == CARPLAY_TOUCH_PHONE && !phone)
     {
-        action = release_contact(contact, phase != RTCP_TOUCH_UP);
+        action = release_contact(contact, phase != PROJECTION_TOUCH_UP);
         goto done;
     }
     contact->held.phase = phase;
     contact->held.x = contact->held.owner == CARPLAY_TOUCH_PHONE ? px : x;
     contact->held.y = contact->held.owner == CARPLAY_TOUCH_PHONE ? py : y;
     action = contact->held;
-    if (phase == RTCP_TOUCH_UP)
+    if (phase == PROJECTION_TOUCH_UP)
         *contact = (fusion_contact_t){ 0 };
 done:
     fusion_unlock(guard);
@@ -391,7 +390,7 @@ static int cmd_carplay_display(int argc, char **argv)
         else if (!strcmp(argv[1], "local"))
             mode = CARPLAY_LOCAL;
         else
-            return RTCP_EINVAL;
+            return PROJECTION_EINVAL;
         int result = carplay_fusion_set_mode(mode);
         if (result)
             return result;
@@ -399,7 +398,7 @@ static int cmd_carplay_display(int argc, char **argv)
     else if (argc != 2)
     {
         rt_kprintf("carplay_display status|fullscreen|fusion|local|simulate\n");
-        return RTCP_EINVAL;
+        return PROJECTION_EINVAL;
     }
     carplay_fusion_snapshot_t s;
     carplay_fusion_snapshot(rt_tick_get_millisecond(), &s);
@@ -412,7 +411,7 @@ static int cmd_carplay_display(int argc, char **argv)
                                                                        : "UNAVAILABLE",
                s.vehicle.speed_kph, s.vehicle.gear, s.vehicle.battery_percent);
     rt_kprintf("[carplay-display] two_finger_starts=%u\n", (unsigned)s.two_finger_starts);
-    return RTCP_OK;
+    return PROJECTION_OK;
 }
 MSH_CMD_EXPORT_ALIAS(cmd_carplay_display, carplay_display, Single screen CarPlay display modes and vehicle data);
 #endif

@@ -37,19 +37,7 @@
 #include "projection_rtthread.h"
 #include "rtaa/lwip_socket.h"
 #include "rtaa/receiver.h"
-#include "projection/video.h"
-
-#ifndef RTCARPLAY_SDK_INTEGRATION
-/* USB, the TCP worker and the display backend share one extended clock. */
-uint64_t projection_now_us(void)
-{
-    static rtaa_rtthread_clock clock;
-    rt_base_t irq = rt_hw_interrupt_disable();
-    uint64_t ms = rtaa_rtthread_now_ms(&clock);
-    rt_hw_interrupt_enable(irq);
-    return ms * 1000U;
-}
-#endif
+#include "projection/rtthread_video.h"
 
 enum
 {
@@ -116,8 +104,8 @@ static void send_touches(rtaa_receiver *receiver)
     for (size_t index = 0; index < batch.count; ++index)
     {
         const carplay_fusion_touch_t *touch = &batch.events[index];
-        uint8_t action = touch->phase == RTCP_TOUCH_DOWN ? 0 : touch->phase == RTCP_TOUCH_UP ? 1
-                                                                                             : 2;
+        uint8_t action = touch->phase == PROJECTION_TOUCH_DOWN ? 0 : touch->phase == PROJECTION_TOUCH_UP ? 1
+                                                                                                         : 2;
         rtaa_receiver_touch(receiver, action, touch->id, touch->x, touch->y, projection_now_us());
     }
 }
@@ -233,7 +221,7 @@ typedef struct
 #endif
 #ifdef RTCARPLAY_AUDIO
     bool playback;
-    rtcp_audio_format_t formats[RTAA_SPEECH + 1];
+    projection_pcm_format_t formats[RTAA_SPEECH + 1];
 #endif
 #ifdef AA_PANEL_INPUT
     uint8_t input;
@@ -350,7 +338,7 @@ static int verify_peer(void *context, const uint8_t hash[32])
 static int random_bytes(void *context, uint8_t *out, size_t size)
 {
     (void)context;
-    return rtcp_lubanlite_random(out, size) ? RTAA_OK : RTAA_EIO;
+    return projection_random(out, size) ? RTAA_OK : RTAA_EIO;
 }
 
 #ifdef PROJECTION_RTTHREAD_AA_USB
@@ -422,7 +410,7 @@ static int start_media(void *context, rtaa_role role, uint32_t rate, uint8_t cha
     if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
         return androidauto_audio_format(role, rate, channels, bits, &session->formats[role]) ? RTAA_OK : RTAA_ENOTSUP;
 #endif
-    if (role != RTAA_VIDEO || projection_video_start(1024, 600, NULL) != 0)
+    if (role != RTAA_VIDEO || projection_rt_video_start(1024, 600, NULL) != 0)
         return RTAA_EIO;
     session->video = true;
 #ifdef AA_PANEL_INPUT
@@ -435,7 +423,7 @@ static int start_media(void *context, rtaa_role role, uint32_t rate, uint8_t cha
 static bool queue_video(bool configuration, const uint8_t *bytes, size_t size, uint64_t timestamp, void *context)
 {
     (void)context;
-    return projection_video_submit(configuration, bytes, size, timestamp, projection_now_us()) != PROJECTION_VIDEO_FATAL;
+    return projection_rt_video_submit(configuration, bytes, size, timestamp, projection_now_us()) != PROJECTION_VIDEO_FATAL;
 }
 
 static int media_data(void *context, rtaa_role role, const uint8_t *bytes, size_t size, uint64_t timestamp)
@@ -444,16 +432,18 @@ static int media_data(void *context, rtaa_role role, const uint8_t *bytes, size_
 #ifdef RTCARPLAY_AUDIO
     if (role >= RTAA_MEDIA && role <= RTAA_SPEECH)
     {
-        uint64_t deadline = rtcp_os_rtthread.now_ms() + 500;
+        const projection_pcm_format_t *pcm = &session->formats[role];
+        rtcp_audio_format_t format = { .stream_slot = pcm->stream_slot, .stream_slot_valid = true, .codec = RTCP_AUDIO_LPCM, .sample_rate = pcm->sample_rate, .clock_rate = pcm->sample_rate, .channels = pcm->channels };
+        uint64_t deadline = (projection_now_us() / 1000U) + 500;
         do
         {
-            int result = carplay_audio_sink_queue_pcm(&session->formats[role], bytes, size);
-            if (result == RTCP_OK)
+            int result = carplay_audio_sink_queue_pcm(&format, bytes, size);
+            if (result == PROJECTION_OK)
                 return RTAA_OK;
-            if (result != RTCP_ENOMEM && result != RTCP_ETIMEDOUT)
+            if (result != PROJECTION_ENOMEM && result != PROJECTION_ETIMEDOUT)
                 return RTAA_EIO;
             rt_thread_mdelay(4);
-        } while (atomic_load(&worker_state) == RUNNING && rtcp_os_rtthread.now_ms() < deadline);
+        } while (atomic_load(&worker_state) == RUNNING && (projection_now_us() / 1000U) < deadline);
         return RTAA_ETIMEOUT;
     }
 #endif
@@ -474,7 +464,7 @@ static void stop_media(void *context, rtaa_role role)
         route_video_touch(false);
         carplay_fusion_set_touch_limit(0);
 #endif
-        while (projection_video_stop() != 0)
+        while (projection_rt_video_stop() != 0)
             rt_thread_mdelay(100);
         session->video = false;
         memset(&session->stream, 0, sizeof(session->stream));
@@ -657,7 +647,7 @@ static void run_session(void *context)
     bool audio_owned = false;
     if (!result && session->playback && atomic_load(&worker_state) == RUNNING)
     {
-        audio_owned = carplay_audio_sink_start() == RTCP_OK;
+        audio_owned = carplay_audio_sink_start() == PROJECTION_OK;
         if (!audio_owned)
             result = RTAA_EIO;
         else
@@ -734,7 +724,7 @@ static void run_session(void *context)
         config.transport.close(config.transport.ctx);
 #ifdef RTCARPLAY_AUDIO
     if (audio_owned)
-        while (carplay_audio_sink_stop() != RTCP_OK)
+        while (carplay_audio_sink_stop() != PROJECTION_OK)
             rt_thread_mdelay(100);
 #endif
 #ifdef PROJECTION_RTTHREAD_AA_WIRELESS
@@ -924,7 +914,7 @@ int androidauto_projection_select(bool wireless)
         char *command[] = { "aa_video", "wireless", "36" };
         return start_command(3, command, true);
     }
-#if defined(PROJECTION_RTTHREAD_AA_USB) && defined(AIC_USING_USB1_HOST) && !defined(AIC_USING_USB0_HOST) && !defined(AIC_USING_USB0_OTG)
+#ifdef PROJECTION_AA_DEFAULT_USB_PORT
     char *command[] = { "aa_video", "usb", "0", "1", "1", "lab" };
     return aa_video(6, command);
 #else

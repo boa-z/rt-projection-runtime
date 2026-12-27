@@ -489,7 +489,7 @@ static void lockdown_sleep(void *user, uint32_t ms)
 static int lockdown_rng(void *context, uint8_t *output, size_t length)
 {
     (void)context;
-    return rtcp_lubanlite_random(output, length) ? 0 : -1;
+    return projection_random(output, length) ? 0 : -1;
 }
 
 static bool lockdown_session_active(void)

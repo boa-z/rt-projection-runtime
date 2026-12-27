@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * ArtInChip CE true random number generator as an rtcp_os.random provider.
+ * ArtInChip CE true random number generator for projection receivers.
  *
  * The CE HAL exposes the TRNG as one more crypto task (ALG_TRNG = 0x50).
  * The completion is awaited on the hash accelerator bit, matching the SDK's
@@ -15,7 +15,7 @@
  * On any failure the whole output is zeroed and false is returned, so a
  * caller that ignores the result never consumes stale stack bytes.
  */
-#include "projection_rtthread.h"
+#include "projection/entropy.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -37,7 +37,7 @@
 #define TRNG_CHUNK_BYTES 32U
 #define TRNG_TIMEOUT_US  300000U
 
-bool rtcp_lubanlite_random(uint8_t *output, size_t len)
+bool projection_random(uint8_t *output, size_t len)
 {
     if (output == NULL || len == 0U)
         return false;
@@ -94,7 +94,7 @@ bool rtcp_lubanlite_random(uint8_t *output, size_t len)
 
 #else
 
-bool rtcp_lubanlite_random(uint8_t *output, size_t len)
+bool projection_random(uint8_t *output, size_t len)
 {
     if (output != NULL)
         memset(output, 0, len);

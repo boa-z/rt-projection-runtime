@@ -11,6 +11,16 @@
 #include "lvgl.h"
 #include "rtcp/input.h"
 
+bool carplay_app_maintenance_begin(void)
+{
+    return false;
+}
+
+void carplay_app_maintenance_end(void)
+{
+    assert(false);
+}
+
 static jmp_buf finished;
 static unsigned mode, starts, pairs, closes, stops, net_checks, pictures, failed_waits;
 static bool session_live, quiesced, receiver_running;

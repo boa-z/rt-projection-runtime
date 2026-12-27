@@ -2,7 +2,7 @@
 /*
  * Luban-Lite video sink: MPP H.264 decoder -> DE video layer.
  *
- * The AirPlay poll thread calls carplay_video_sink_frame() with Annex-B
+ * The receiver submits Annex-B
  * access units. The FIFO holds complete access units. A dedicated thread
  * feeds one picture NAL per decoder packet, pumps the
  * decoder and presents the resulting NV12 frames through the "aicfb" video
@@ -12,7 +12,8 @@
  * SPS/PPS are ignored; changed configuration and decode errors require an IDR
  * before decoding resumes. Cached configuration is replayed on recovery.
  */
-#include "video_sink_rtthread.h"
+#include "projection/rtthread_video.h"
+#include "video_internal.h"
 #include "projection/h264.h"
 #include "projection/video.h"
 #if defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
@@ -87,7 +88,7 @@ typedef struct
     uint32_t start_ms;
     uint32_t fence_start_us;
 #if defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
-    rtcp_display_rect_t destination;
+    projection_display_rect_t destination;
     uint32_t generation;
 #endif
 } scanout_timing_t;
@@ -163,7 +164,7 @@ typedef struct
     bool defer_present;
     unsigned display_pressure;
     uint32_t last_submit_ms;
-    carplay_video_window_t window;
+    projection_video_window_t window;
     unsigned queue_hist[PERF_BIN_COUNT];
     unsigned decode_hist[PERF_BIN_COUNT];
     unsigned rx_latch_hist[PERF_BIN_COUNT];
@@ -227,51 +228,7 @@ static unsigned latency_p95(const unsigned *hist, unsigned exact_max)
 }
 
 static video_sink_t s_sink;
-static carplay_video_display_cb_t s_display_observer;
-static void *s_display_context;
-
-#define VIDEO_RETIRING (UINT_MAX ^ (UINT_MAX >> 1))
-static atomic_uint s_video_access;
-static atomic_flag s_video_lifecycle = ATOMIC_FLAG_INIT;
 static atomic_flag s_video_shell = ATOMIC_FLAG_INIT;
-
-static bool video_read_enter(void)
-{
-    unsigned access = atomic_load(&s_video_access);
-    do
-    {
-        if ((access & VIDEO_RETIRING) || access == VIDEO_RETIRING - 1U)
-            return false;
-    } while (!atomic_compare_exchange_weak(&s_video_access, &access, access + 1U));
-    return true;
-}
-
-static void video_read_leave(void)
-{
-    atomic_fetch_sub(&s_video_access, 1U);
-}
-
-static void video_retire_readers(void)
-{
-    atomic_fetch_or(&s_video_access, VIDEO_RETIRING);
-    while (atomic_load(&s_video_access) != VIDEO_RETIRING) rt_thread_mdelay(1);
-}
-
-static void video_lifecycle_leave(void)
-{
-    atomic_store(&s_video_access, 0U);
-    atomic_flag_clear(&s_video_lifecycle);
-}
-
-static int video_set_display_observer_owned(carplay_video_display_cb_t callback,
-                                            void *context)
-{
-    if (s_sink.running || s_sink.thread_running || s_sink.lock != NULL)
-        return PROJECTION_ESTATE;
-    s_display_observer = callback;
-    s_display_context = context;
-    return PROJECTION_OK;
-}
 
 /* ------------------------------------------------------------------ */
 /* NAL queue                                                           */
@@ -521,11 +478,11 @@ static bool submit_scanout(video_sink_t *sink, const struct mpp_frame *frame,
     }
 
 #if defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
-    rtcp_display_rect_t viewport = { .width = sink->panel_width, .height = sink->panel_height }, destination;
+    projection_display_rect_t viewport = { .width = sink->panel_width, .height = sink->panel_height }, destination;
     uint32_t generation = 0;
     (void)carplay_fusion_video_target(sink->panel_width, sink->panel_height, &viewport, &generation);
     if (src_w <= 0 || src_h <= 0 || src_w > UINT16_MAX || src_h > UINT16_MAX ||
-        !rtcp_display_fit(&viewport, (uint16_t)src_w, (uint16_t)src_h, &destination))
+        !projection_display_fit(&viewport, (uint16_t)src_w, (uint16_t)src_h, &destination))
     {
         ++sink->decode_errors;
         return false;
@@ -642,8 +599,7 @@ static void commit_scanout(video_sink_t *sink, const struct mpp_frame *frame)
     if (!sink->display_reported)
     {
         sink->display_reported = true;
-        if (s_display_observer)
-            s_display_observer(true, s_display_context);
+        projection_video_presented();
     }
 }
 
@@ -1137,7 +1093,7 @@ static void apply_display_mode(video_sink_t *sink)
 {
     /* A static phone image must also respond to mode changes. Re-presenting
      * the owned scanout does not count as a newly received video frame. */
-    rtcp_display_rect_t viewport;
+    projection_display_rect_t viewport;
     uint32_t generation;
     if (!sink->stop && sink->have_frame && !sink->have_pending_scanout &&
         carplay_fusion_video_target(sink->panel_width, sink->panel_height, &viewport, &generation) &&
@@ -1352,8 +1308,6 @@ static int video_stop_owned(void)
         sink->lock = NULL;
     }
     sink->thread = NULL;
-    if (s_display_observer != NULL)
-        s_display_observer(false, s_display_context);
     return PROJECTION_OK;
 }
 
@@ -1388,13 +1342,13 @@ static void video_stats_owned(unsigned *nals, unsigned *frames,
         *errors = s_sink.decode_errors;
 }
 
-static void video_perf_owned(carplay_video_perf_t *out)
+static void video_perf_owned(projection_video_perf_t *out)
 {
     if (!out)
         return;
     unsigned queue_hist[PERF_BIN_COUNT], decode_hist[PERF_BIN_COUNT], rx_latch_hist[PERF_BIN_COUNT];
     rt_base_t level = rt_hw_interrupt_disable();
-    *out = (carplay_video_perf_t){
+    *out = (projection_video_perf_t){
         .frames = s_sink.frame_count,
         .latched = s_sink.latched_frames,
         .packets = s_sink.nal_count,
@@ -1424,119 +1378,38 @@ static void video_perf_owned(carplay_video_perf_t *out)
     out->window.rx_latch_p95_ms = latency_p95(rx_latch_hist, ms_to_us(out->window.rx_latch_max_ms)) / 1000U;
 }
 
-/* Public calls retain resources through their final queue/wake access. */
-int carplay_video_sink_set_display_observer(carplay_video_display_cb_t callback,
-                                            void *context)
+static int aic_video_start(uint16_t width, uint16_t height, const char *device)
 {
-    if (atomic_flag_test_and_set(&s_video_lifecycle))
-        return PROJECTION_ESTATE;
-    video_retire_readers();
-    int result = video_set_display_observer_owned(callback, context);
-    video_lifecycle_leave();
-    return result;
+    return device ? PROJECTION_EINVAL : video_start_owned(width, height);
 }
 
-int projection_video_start(uint16_t width, uint16_t height, const char *device)
+static bool aic_video_on_worker(void)
 {
-    if (device)
-        return PROJECTION_EINVAL;
-    if (atomic_flag_test_and_set(&s_video_lifecycle))
-        return PROJECTION_ESTATE;
-    video_retire_readers();
-    int result = video_start_owned(width, height);
-    video_lifecycle_leave();
-    return result;
+    return s_sink.thread_running && s_sink.thread == rt_thread_self();
 }
 
-int projection_video_stop(void)
+static bool aic_video_visible(void)
 {
-    if (atomic_flag_test_and_set(&s_video_lifecycle))
-        return PROJECTION_ESTATE;
-    if (s_sink.thread_running && s_sink.thread == rt_thread_self())
-    {
-        atomic_flag_clear(&s_video_lifecycle);
-        return PROJECTION_ESTATE;
-    }
-    video_retire_readers();
-    int result = video_stop_owned();
-    video_lifecycle_leave();
-    return result;
+    return s_sink.running && s_sink.display_reported;
 }
 
-projection_video_result_t projection_video_submit(bool configuration, const uint8_t *annex_b,
-                                                  size_t length, uint64_t timestamp, uint64_t arrival_time_us)
+static bool aic_video_needs_keyframe(void)
 {
-    if (!video_read_enter())
-        return PROJECTION_VIDEO_FATAL;
-    projection_video_result_t result = video_frame_owned(configuration, annex_b, length, timestamp, arrival_time_us);
-    video_read_leave();
-    return result;
+    return s_sink.running && !s_sink.stop &&
+           (s_sink.recovery_pending || s_sink.loss_generation != s_sink.consumed_generation);
 }
 
-bool carplay_video_sink_is_running(void)
-{
-    if (!video_read_enter())
-        return false;
-    bool result = video_is_running_owned();
-    video_read_leave();
-    return result;
-}
-
-bool projection_video_visible(void)
-{
-    if (!video_read_enter())
-        return false;
-    bool result = s_sink.running && s_sink.display_reported;
-    video_read_leave();
-    return result;
-}
-
-bool projection_video_needs_keyframe(void)
-{
-    if (!video_read_enter())
-        return false;
-    bool needed = s_sink.running && !s_sink.stop &&
-                  (s_sink.recovery_pending || s_sink.loss_generation != s_sink.consumed_generation);
-    video_read_leave();
-    return needed;
-}
-
-size_t carplay_video_sink_pending(void)
-{
-    if (!video_read_enter())
-        return 0U;
-    size_t result = video_pending_owned();
-    video_read_leave();
-    return result;
-}
-
-void carplay_video_sink_stats(unsigned *nals, unsigned *frames,
-                              unsigned *dropped, unsigned *errors)
-{
-    if (nals)
-        *nals = 0U;
-    if (frames)
-        *frames = 0U;
-    if (dropped)
-        *dropped = 0U;
-    if (errors)
-        *errors = 0U;
-    if (!video_read_enter())
-        return;
-    video_stats_owned(nals, frames, dropped, errors);
-    video_read_leave();
-}
-
-void carplay_video_sink_perf(carplay_video_perf_t *out)
-{
-    if (!out)
-        return;
-    memset(out, 0, sizeof(*out));
-    if (!video_read_enter())
-        return;
-    video_perf_owned(out);
-    video_read_leave();
-}
+const projection_video_backend_t projection_video_backend = {
+    .start = aic_video_start,
+    .stop = video_stop_owned,
+    .submit = video_frame_owned,
+    .visible = aic_video_visible,
+    .needs_keyframe = aic_video_needs_keyframe,
+    .on_worker = aic_video_on_worker,
+    .pending = video_pending_owned,
+    .stats = video_stats_owned,
+    .perf = video_perf_owned,
+};
 
 /* ------------------------------------------------------------------ */
 /* Bring-up shell command: decode an Annex-B file without a controller */
@@ -1565,8 +1438,8 @@ static size_t find_last_start_code(const uint8_t *data, size_t len)
 static void wait_for_decode_room(void)
 {
     unsigned guard = 2000U;
-    while (carplay_video_sink_is_running() &&
-           carplay_video_sink_pending() >= 8U && guard-- != 0U)
+    while (projection_rt_video_running() &&
+           projection_rt_video_pending() >= 8U && guard-- != 0U)
     {
         rt_thread_mdelay(5);
     }
@@ -1575,9 +1448,9 @@ static void wait_for_decode_room(void)
 static int play_h264_file(const char *path)
 {
     bool started_here = false;
-    if (!carplay_video_sink_is_running())
+    if (!projection_rt_video_running())
     {
-        int result = carplay_video_sink_start(1280U, 480U);
+        int result = projection_rt_video_start(1280U, 480U, NULL);
         if (result != PROJECTION_OK)
         {
             rt_kprintf("[" TAG "] cannot start the sink: %d\n", result);
@@ -1591,7 +1464,7 @@ static int play_h264_file(const char *path)
     {
         rt_kprintf("[" TAG "] cannot open %s\n", path);
         if (started_here)
-            carplay_video_sink_stop();
+            projection_rt_video_stop();
         return PROJECTION_ENOENT;
     }
     uint8_t *carry = malloc(VIDEO_TEST_CARRY_BYTES);
@@ -1599,7 +1472,7 @@ static int play_h264_file(const char *path)
     {
         fclose(file);
         if (started_here)
-            carplay_video_sink_stop();
+            projection_rt_video_stop();
         return PROJECTION_ENOMEM;
     }
 
@@ -1607,7 +1480,7 @@ static int play_h264_file(const char *path)
     size_t fed_bytes = 0U;
     unsigned fed_batches = 0U;
     bool eof = false;
-    while (carplay_video_sink_is_running())
+    while (projection_rt_video_running())
     {
         if (!eof && carry_len < VIDEO_TEST_CARRY_BYTES)
         {
@@ -1651,7 +1524,7 @@ static int play_h264_file(const char *path)
         if (next == 0U)
             continue;
 
-        carplay_video_sink_frame(false, carry, next, 0U, NULL);
+        projection_rt_video_submit(false, carry, next, 0U, projection_now_us());
         fed_bytes += next;
         ++fed_batches;
         memmove(carry, carry + next, carry_len - next);
@@ -1664,7 +1537,7 @@ static int play_h264_file(const char *path)
     free(carry);
     fclose(file);
     unsigned nals = 0U, frames = 0U, dropped = 0U, errors = 0U;
-    carplay_video_sink_stats(&nals, &frames, &dropped, &errors);
+    projection_rt_video_stats(&nals, &frames, &dropped, &errors);
     rt_kprintf("[" TAG "] played %s: %u batches, %u bytes, decoder %u NALs/%u frames, dropped %u, errors %u\n",
                path, fed_batches, (unsigned)fed_bytes, nals, frames, dropped,
                errors);
@@ -1689,13 +1562,13 @@ static int cmd_carplay_video_owned(int argc, char **argv)
     {
         unsigned width = argc >= 4 ? (unsigned)atoi(argv[2]) : 1280U;
         unsigned height = argc >= 4 ? (unsigned)atoi(argv[3]) : 480U;
-        int result = carplay_video_sink_start((uint16_t)width, (uint16_t)height);
+        int result = projection_rt_video_start((uint16_t)width, (uint16_t)height, NULL);
         rt_kprintf("[" TAG "] start %ux%u: %d\n", width, height, result);
         return 0;
     }
     if (strcmp(argv[1], "stop") == 0)
     {
-        int result = carplay_video_sink_stop();
+        int result = projection_rt_video_stop();
         rt_kprintf("[" TAG "] stop result=%d\n", result);
         return result;
     }

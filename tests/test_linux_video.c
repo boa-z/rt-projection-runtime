@@ -1,7 +1,7 @@
-#define ioctl         video_ioctl
-#define rtcp_os_linux video_clock
+#define ioctl             video_ioctl
+#define projection_now_ms video_now_ms
 #include "../platform/artinchip/luban/video.c"
-#undef rtcp_os_linux
+#undef projection_now_ms
 #undef ioctl
 #include <assert.h>
 #include <stdarg.h>
@@ -18,12 +18,10 @@ static bool fail_disable;
 static char events[256];
 static size_t used;
 
-static uint64_t now_ms(void)
+uint64_t video_now_ms(void)
 {
     return clock_ms;
 }
-
-const struct rtcp_os video_clock = { .now_ms = now_ms };
 
 static void record(const char *event, int value)
 {
@@ -198,7 +196,7 @@ static void test_fences(void)
     expect("add10 add11 add12 layer10 vsync0");
     assert(held.owner == &first && !pending.owner && projection_video_visible());
     failed_fences = 3;
-    assert(present(&second, &held, &pending) == RTCP_EIO);
+    assert(present(&second, &held, &pending) == PROJECTION_EIO);
     expect("add20 add21 add22 layer20 vsync-1 vsync-1 vsync-1");
     assert(held.owner == &first && pending.owner == &second && projection_video_visible());
     fail_disable = true;
@@ -223,7 +221,7 @@ static void test_fusion(void)
     struct mpp_decoder first = { .first_fd = 30 }, second = { .first_fd = 40 };
     scanout_t held = { 0 }, pending = { 0 };
     projection_video_session(true);
-    assert(carplay_fusion_set_mode(CARPLAY_FULLSCREEN) == RTCP_OK);
+    assert(carplay_fusion_set_mode(CARPLAY_FULLSCREEN) == PROJECTION_OK);
     assert(present(&first, &held, &pending) == DEC_OK);
     expect("add30 add31 add32 layer30 vsync0");
     assert(snapshot().effective == CARPLAY_FULLSCREEN);
@@ -237,7 +235,7 @@ static void test_fusion(void)
     assert(snapshot().effective == CARPLAY_FULLSCREEN && !carplay_fusion_resume_latched_projection());
     carplay_fusion_set_projection_hidden(true);
     carplay_fusion_resume_projection_on_frame();
-    assert(carplay_fusion_set_mode(CARPLAY_FUSION) == RTCP_OK);
+    assert(carplay_fusion_set_mode(CARPLAY_FUSION) == PROJECTION_OK);
     assert(!carplay_fusion_resume_latched_projection());
     assert(snapshot().effective == CARPLAY_LOCAL);
     assert(present(&second, &held, &pending) == DEC_OK);
@@ -255,7 +253,7 @@ static void test_fusion(void)
 int main(void)
 {
     assert(projection_video_submit(true, config, sizeof(config), 0, 0) == PROJECTION_VIDEO_FATAL);
-    assert(carplay_fusion_init(800, 480) == RTCP_OK);
+    assert(carplay_fusion_init(800, 480) == PROJECTION_OK);
     video.width = 800;
     video.height = 480;
     for (unsigned index = 0; index < FRAME_COUNT; ++index)
@@ -278,14 +276,14 @@ int main(void)
     video.running = false;
     video.failed = true;
     fail_disable = true;
-    assert(projection_video_stop() == RTCP_EIO);
+    assert(projection_video_stop() == PROJECTION_EIO);
     expect("layer0");
     assert(video.held.owner == &decoder && !decoder.destroyed && video.frames[0].bytes);
     fail_disable = false;
-    assert(projection_video_stop() == RTCP_OK);
+    assert(projection_video_stop() == PROJECTION_OK);
     expect("layer0 vsync0 rm52 rm51 rm50 put50 destroy50");
     assert(!video.frames[0].bytes && !video.failed && !projection_video_visible());
-    assert(projection_video_stop() == RTCP_OK);
+    assert(projection_video_stop() == PROJECTION_OK);
     expect("");
     return 0;
 }

@@ -5,6 +5,7 @@
 #include <stdatomic.h>
 #include <string.h>
 #include "connection_manager.h"
+#include "projection/rtthread_owner.h"
 #include "connection_retry.h"
 #include "carplay_app.h"
 #include "carplay_usb.h"
@@ -17,7 +18,7 @@
 #endif
 
 static rt_mutex_t status_lock;
-static bool worker_started;
+static atomic_bool worker_started;
 static demo_status_t status;
 static bool requested_wireless = DEMO_HAS_WIRELESS;
 static atomic_bool automatic = true, wireless_enabled = DEMO_HAS_WIRELESS;
@@ -748,6 +749,18 @@ static void demo_worker(void *argument)
     }
 }
 
+static bool suspend_discovery(void *context)
+{
+    (void)context;
+    return carplay_connection_maintenance_acquire();
+}
+
+static void resume_discovery(void *context)
+{
+    (void)context;
+    carplay_connection_maintenance_release();
+}
+
 int carplay_connection_manager_start(void)
 {
     /* The application startup owner calls this once; concurrent init is not
@@ -772,21 +785,27 @@ int carplay_connection_manager_start(void)
         (void)carplay_fusion_set_mode(requested_display);
 #endif
     }
+    projection_owner_policy_t policy = { .suspend = suspend_discovery, .resume = resume_discovery };
+    if (!projection_owner_set_policy(&policy))
+        return RTCP_ESTATE;
     status.automatic = automatic;
     status.wireless_enabled = wireless_enabled;
     status.wireless = requested_wireless;
     rt_thread_t worker = rt_thread_create("cpconn", demo_worker, NULL,
                                           24U * 1024U, 21, 10);
     int result = worker == NULL ? RTCP_ENOMEM : RTCP_OK;
-    worker_started = worker != NULL;
     if (worker != NULL && rt_thread_startup(worker) != RT_EOK)
     {
         rt_thread_delete(worker);
-        worker_started = false;
         result = RTCP_EIO;
     }
-    if (result != RTCP_OK)
+    if (result == RTCP_OK)
+        worker_started = true;
+    else
+    {
+        projection_owner_set_policy(NULL);
         publish(DEMO_FAILED, result);
+    }
     return result;
 }
 

@@ -3,9 +3,7 @@
 #define CARPLAY_FUSION_DISPLAY_H
 #include <stdbool.h>
 #include <stdint.h>
-#include "rtcp/display.h"
-
-#include "projection_touch.h"
+#include "projection/display.h"
 
 typedef enum
 {
@@ -25,7 +23,7 @@ typedef struct
     bool initialized, video_active;
     carplay_display_mode_t requested, effective;
     uint16_t width, height, local_width, logical_width, logical_height;
-    rtcp_display_rect_t video_rect;
+    projection_display_rect_t video_rect;
     uint32_t generation, video_generation, touch_epoch, last_present_ms;
     uint32_t two_finger_starts;
     int error;
@@ -60,8 +58,8 @@ void carplay_fusion_use_simulated(void);
 /* Decoder-worker geometry and latch observations. LOCAL keeps any connected
  * video behind opaque local UI; disconnected LOCAL has no decoder workload. */
 bool carplay_fusion_video_target(uint16_t panel_width, uint16_t panel_height,
-                                 rtcp_display_rect_t *, uint32_t *generation);
-void carplay_fusion_video_latched(const rtcp_display_rect_t *, uint16_t logical_width,
+                                 projection_display_rect_t *, uint32_t *generation);
+void carplay_fusion_video_latched(const projection_display_rect_t *, uint16_t logical_width,
                                   uint16_t logical_height, uint32_t generation, uint32_t now_ms,
                                   bool new_frame);
 void carplay_fusion_video_stopped(void);

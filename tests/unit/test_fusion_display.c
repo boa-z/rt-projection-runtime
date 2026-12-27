@@ -85,10 +85,10 @@ static carplay_fusion_snapshot_t snapshot(void)
 }
 static void latch(void)
 {
-    rtcp_display_rect_t viewport, destination;
+    projection_display_rect_t viewport, destination;
     uint32_t generation;
     assert(carplay_fusion_video_target(1024, 600, &viewport, &generation));
-    assert(rtcp_display_fit(&viewport, 1920, 1080, &destination));
+    assert(projection_display_fit(&viewport, 1920, 1080, &destination));
     carplay_fusion_video_latched(&destination, 1024, 600, generation, 123000, true);
 }
 static carplay_fusion_touch_t touch(uint8_t phase, uint16_t x, uint16_t y)
@@ -253,10 +253,10 @@ int main(void)
     assert(s.effective == CARPLAY_LOCAL && carplay_launcher_fusion_apply(&s) == RTCP_OK && ui_alpha.value == 255);
     /* A viewport-sized phone stream fills the left region, including edges. */
     (void)carplay_fusion_set_mode(CARPLAY_FUSION);
-    rtcp_display_rect_t viewport, destination;
+    projection_display_rect_t viewport, destination;
     uint32_t viewport_generation;
     assert(carplay_fusion_video_target(1024, 600, &viewport, &viewport_generation));
-    assert(rtcp_display_fit(&viewport, 768, 600, &destination));
+    assert(projection_display_fit(&viewport, 768, 600, &destination));
     carplay_fusion_video_latched(&destination, 768, 600, viewport_generation, 123000, true);
     s = snapshot();
     assert(s.video_rect.x == 0 && s.video_rect.y == 0 && s.logical_width == 768);
@@ -284,7 +284,7 @@ int main(void)
     carplay_fusion_video_latched(&destination, 768, 600, viewport_generation, 123003, true);
     assert(snapshot().effective == CARPLAY_FUSION);
 
-    rtcp_display_rect_t target;
+    projection_display_rect_t target;
     uint32_t generation;
     (void)carplay_fusion_set_mode(CARPLAY_FUSION);
     assert(carplay_fusion_video_target(800, 480, &target, &generation));

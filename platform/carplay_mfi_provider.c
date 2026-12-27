@@ -32,7 +32,7 @@ RT_WEAK void carplay_product_mfi_release(rtcp_mfi_software_config_t *identity)
 static int provider_random(void *context, uint8_t *output, size_t length)
 {
     (void)context;
-    return rtcp_lubanlite_random(output, length) ? RTCP_OK : RTCP_EIO;
+    return projection_random(output, length) ? RTCP_OK : RTCP_EIO;
 }
 
 static int provider_create(const rtcp_mfi_provider_t **provider)

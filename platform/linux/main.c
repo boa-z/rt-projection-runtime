@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #ifndef PROJECTION_AA_ONLY
+#include "carplay_linux.h"
 #include "airplay_info_plist.h"
 #include "airplay_pairing_store.h"
 #include "airplay_txt.h"
@@ -337,8 +338,8 @@ static int run(demo_options_t *options)
         result = RTCP_OK;
         goto done;
     }
-    options->mfi_provider = demo_mfi_provider(mfi);
-    config.platform.mfi_provider = options->mfi_provider;
+    options->mfi = mfi;
+    config.platform.mfi_provider = demo_mfi_provider(mfi);
     demo_boot_mark("receiver-identity");
     if (options->gnss && !demo_gnss_open(options->gnss))
         fprintf(stderr, "carplay: GNSS unavailable on %s\n", options->gnss);

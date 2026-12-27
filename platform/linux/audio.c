@@ -1,7 +1,7 @@
 #define _DEFAULT_SOURCE
-#include "linux_demo.h"
+#include "carplay_linux.h"
 
-#include <alsa/asoundlib.h>
+#include "alsa_device.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -29,20 +29,6 @@ enum
     SHORT_CLIP_MS = 30
 };
 
-#ifdef PROJECTION_ANDROIDAUTO
-enum
-{
-    MIC_BLOCK_FRAMES = 320,
-    MIC_BLOCK_COUNT = 4
-};
-static struct
-{
-    uint8_t blocks[MIC_BLOCK_COUNT][MIC_BLOCK_FRAMES * 2];
-    uint64_t timestamps[MIC_BLOCK_COUNT];
-    atomic_uint produced, consumed;
-    atomic_bool failed;
-} pcm_input;
-#endif
 typedef struct
 {
     rtcp_audio_format_t format;
@@ -97,34 +83,13 @@ static struct
     bool running;
 } microphone = { .fd = -1 };
 
-static atomic_uint local_volume = 100;
-static atomic_bool mic_muted;
-
-void demo_audio_set_local_volume(unsigned percent)
-{
-    atomic_store(&local_volume, percent);
-}
-
-void demo_audio_set_mic_muted(bool muted)
-{
-    atomic_store(&mic_muted, muted);
-}
-
 static snd_pcm_t *open_pcm(const char *name, snd_pcm_stream_t direction, unsigned rate, unsigned channels)
 {
-    snd_pcm_t *pcm;
-    int result = snd_pcm_open(&pcm, name, direction, SND_PCM_NONBLOCK);
-    if (result >= 0)
-    {
-        result = snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
-                                    channels, rate, 1, 40000);
-        if (result == 0)
-            return pcm;
-        snd_pcm_close(pcm);
-    }
-    if (direction == SND_PCM_STREAM_PLAYBACK)
-        atomic_store(&player.pcm_error, result);
-    return NULL;
+    int error = 0;
+    snd_pcm_t *device = projection_alsa_open(name, direction, rate, channels, &error);
+    if (!device && direction == SND_PCM_STREAM_PLAYBACK)
+        atomic_store(&player.pcm_error, error);
+    return device;
 }
 
 static void enqueue(unsigned slot, const uint8_t *bytes, size_t size, const rtcp_audio_format_t *format)
@@ -135,34 +100,6 @@ static void enqueue(unsigned slot, const uint8_t *bytes, size_t size, const rtcp
     packet->format = *format;
     packet->size = size;
     memcpy(packet->bytes, bytes, size);
-}
-
-bool demo_audio_queue_pcm(const rtcp_audio_format_t *format, const uint8_t *bytes, size_t size,
-                          const volatile sig_atomic_t *stop)
-{
-    if (!bytes || !format || format->codec != RTCP_AUDIO_LPCM || (format->channels != 1 && format->channels != 2) || !size || size > QUEUE_SIZE * PAYLOAD_MAX || size % (2 * format->channels) || format->stream_slot >= RTCP_AUDIO_MAX_STREAMS)
-        return false;
-    unsigned required = (unsigned)((size + PAYLOAD_MAX - 1) / PAYLOAD_MAX);
-    uint64_t deadline = rtcp_os_linux.now_ms() + 500;
-    do
-    {
-        pthread_mutex_lock(&player.mutex);
-        if (QUEUE_SIZE - player.count >= required)
-        {
-            while (size)
-            {
-                size_t chunk = size < PAYLOAD_MAX ? size : PAYLOAD_MAX;
-                enqueue(format->stream_slot, bytes, chunk, format);
-                bytes += chunk;
-                size -= chunk;
-            }
-            pthread_mutex_unlock(&player.mutex);
-            return true;
-        }
-        pthread_mutex_unlock(&player.mutex);
-        rtcp_os_linux.sleep_ms(4);
-    } while (!*stop && rtcp_os_linux.now_ms() < deadline);
-    return false;
 }
 
 static void reset_media(unsigned slot)
@@ -360,7 +297,6 @@ static void recover_playback(snd_pcm_sframes_t error)
     }
 }
 
-#ifndef PROJECTION_AA_ONLY
 void demo_audio_report(rtcp_receiver_t *receiver, const char *interface)
 {
     unsigned rejected = atomic_exchange(&player.rejected, 0);
@@ -393,7 +329,6 @@ void demo_audio_report(rtcp_receiver_t *receiver, const char *interface)
                 interface, rejected, errors, xruns, stale, gap, written, pcm_error);
 }
 
-#endif
 static void *play(void *context)
 {
     (void)context;
@@ -425,7 +360,7 @@ static void *play(void *context)
         rtcp_audio_focus_t focus = player.focus;
         pthread_mutex_unlock(&player.mutex);
 
-        rtcp_audio_mixer_master(player.mixer, gain * atomic_load(&local_volume) / 100, muted);
+        rtcp_audio_mixer_master(player.mixer, gain * projection_alsa_volume() / 100, muted);
         rtcp_audio_mixer_duck(player.mixer, ducked);
         rtcp_audio_focus_policy_t policy;
         rtcp_audio_focus_policy(&focus, &policy);
@@ -534,33 +469,13 @@ static void *play(void *context)
 static void *capture(void *context)
 {
     (void)context;
-#ifdef PROJECTION_AA_ONLY
-    size_t frames = MIC_BLOCK_FRAMES;
-    unsigned channels = 1;
-#else
     size_t frames = microphone.sender ? airplay_audio_sender_frames(microphone.sender) : 0;
     unsigned channels = microphone.config.sender.format.channels;
-#ifdef PROJECTION_ANDROIDAUTO
-    if (!microphone.sender)
-    {
-        frames = MIC_BLOCK_FRAMES;
-        channels = 1;
-    }
-#endif
     uint8_t datagram[2048];
-#endif
     int16_t samples[PCM_SAMPLES];
     size_t offset = 0;
     while (!atomic_load(&microphone.stopping))
     {
-#ifdef PROJECTION_ANDROIDAUTO
-        unsigned produced = atomic_load(&pcm_input.produced);
-        if (!microphone.sender && produced - atomic_load(&pcm_input.consumed) == MIC_BLOCK_COUNT)
-        {
-            rtcp_os_linux.sleep_ms(2);
-            continue;
-        }
-#endif
         snd_pcm_sframes_t got = snd_pcm_readi(microphone.device, samples + offset * channels, frames - offset);
         if (got <= 0)
         {
@@ -570,10 +485,6 @@ static void *capture(void *context)
             {
                 if (snd_pcm_recover(microphone.device, (int)got, 1) < 0)
                 {
-#ifdef PROJECTION_ANDROIDAUTO
-                    if (!microphone.sender)
-                        atomic_store(&pcm_input.failed, true);
-#endif
                     break;
                 }
                 offset = 0;
@@ -583,25 +494,12 @@ static void *capture(void *context)
         offset += (size_t)got;
         if (offset == frames)
         {
-            if (atomic_load(&mic_muted))
+            if (projection_alsa_mic_muted())
                 memset(samples, 0, frames * channels * sizeof(*samples));
-#ifdef PROJECTION_ANDROIDAUTO
-            if (!microphone.sender)
-            {
-                unsigned slot = produced % MIC_BLOCK_COUNT;
-                memcpy(pcm_input.blocks[slot], samples, sizeof(pcm_input.blocks[slot]));
-                pcm_input.timestamps[slot] = rtcp_os_linux.now_us();
-                atomic_store(&pcm_input.produced, produced + 1);
-                offset = 0;
-                continue;
-            }
-#endif
-#ifndef PROJECTION_AA_ONLY
             int encoded = airplay_audio_sender_encode(microphone.sender, samples, frames, false,
                                                       datagram, sizeof(datagram));
             if (encoded > 0)
                 microphone.config.net->udp_sendto(microphone.fd, &microphone.config.peer, datagram, (size_t)encoded);
-#endif
             offset = 0;
         }
     }
@@ -623,13 +521,10 @@ static void stop_input(void *context)
     if (microphone.device)
         snd_pcm_close(microphone.device);
     microphone.device = NULL;
-#ifndef PROJECTION_AA_ONLY
     airplay_audio_sender_destroy(microphone.sender);
-#endif
     microphone.sender = NULL;
 }
 
-#ifndef PROJECTION_AA_ONLY
 static bool start_input(const rtcp_audio_input_config_t *config, void *context)
 {
     (void)context;
@@ -653,70 +548,6 @@ static bool start_input(const rtcp_audio_input_config_t *config, void *context)
     microphone.running = true;
     return true;
 }
-
-#endif
-#ifdef PROJECTION_ANDROIDAUTO
-bool demo_pcm_mic_open(const char *name)
-{
-    microphone.device = open_pcm(name, SND_PCM_STREAM_CAPTURE, 16000, 1);
-    if (microphone.device && snd_pcm_type(microphone.device) == SND_PCM_TYPE_NULL)
-    {
-        snd_pcm_close(microphone.device);
-        microphone.device = NULL;
-    }
-    return microphone.device != NULL;
-}
-
-bool demo_pcm_mic_active(bool open)
-{
-    if (open)
-    {
-        if (!microphone.device || microphone.running || snd_pcm_prepare(microphone.device) < 0)
-            return false;
-        atomic_store(&pcm_input.consumed, 0);
-        atomic_store(&pcm_input.produced, 0);
-        atomic_store(&pcm_input.failed, false);
-        atomic_store(&microphone.stopping, false);
-        microphone.running = pthread_create(&microphone.worker, NULL, capture, NULL) == 0;
-        return microphone.running;
-    }
-    if (microphone.running)
-    {
-        atomic_store(&microphone.stopping, true);
-        pthread_join(microphone.worker, NULL);
-        microphone.running = false;
-        return snd_pcm_drop(microphone.device) >= 0;
-    }
-    return true;
-}
-
-int demo_pcm_mic_next(const uint8_t **bytes, uint64_t *timestamp)
-{
-    if (!microphone.running)
-        return 0;
-    if (atomic_load(&pcm_input.failed))
-        return -1;
-    unsigned consumed = atomic_load(&pcm_input.consumed);
-    if (consumed == atomic_load(&pcm_input.produced))
-        return 0;
-    unsigned slot = consumed % MIC_BLOCK_COUNT;
-    if (atomic_load(&mic_muted))
-        memset(pcm_input.blocks[slot], 0, sizeof(pcm_input.blocks[slot]));
-    *bytes = pcm_input.blocks[slot];
-    *timestamp = pcm_input.timestamps[slot];
-    return sizeof(pcm_input.blocks[slot]);
-}
-
-void demo_pcm_mic_consume(void)
-{
-    atomic_fetch_add(&pcm_input.consumed, 1);
-}
-
-void demo_pcm_mic_close(void)
-{
-    stop_input(NULL);
-}
-#endif
 
 void demo_audio_open(const demo_options_t *options, rtcp_media_backend_t *media,
                      bool *playback, bool *capture_ready)
@@ -743,9 +574,6 @@ void demo_audio_open(const demo_options_t *options, rtcp_media_backend_t *media,
     media->on_audio_modes = update_modes;
     media->on_audio_duck = duck;
     media->on_volume = volume;
-#ifdef PROJECTION_AA_ONLY
-    (void)capture_ready;
-#else
     microphone.name = options->capture;
     if (!microphone.name)
         return;
@@ -757,7 +585,6 @@ void demo_audio_open(const demo_options_t *options, rtcp_media_backend_t *media,
         media->on_audio_input_start = start_input;
         media->on_audio_input_stop = stop_input;
     }
-#endif
 }
 
 void demo_audio_close(void)

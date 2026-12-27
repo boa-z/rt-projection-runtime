@@ -53,7 +53,7 @@ bool demo_parse_number(const char *token, uint64_t *value);
 bool demo_video_contains_idr(const uint8_t *bytes, size_t size);
 
 #ifndef CARPLAY_WIRE_ONLY
-#include "linux_demo.h"
+#include "carplay_linux.h"
 
 enum
 {

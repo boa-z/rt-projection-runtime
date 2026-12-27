@@ -14,7 +14,7 @@ int demo_load_credential(const char *path, uint8_t *buffer, size_t capacity, siz
 #ifdef AA_HEADLESS
     const int missing = -ENOENT, io_error = -EIO, invalid = -EINVAL;
 #else
-    const int missing = RTCP_ENOENT, io_error = RTCP_EIO, invalid = RTCP_EINVAL;
+    const int missing = PROJECTION_ENOENT, io_error = PROJECTION_EIO, invalid = PROJECTION_EINVAL;
 #endif
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0)

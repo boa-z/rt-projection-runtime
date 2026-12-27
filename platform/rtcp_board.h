@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../include/projection/entropy.h"
 #include "rtcp/bt.h"
 #include "rtcp/mfi.h"
 #include "rtcp/usb.h"
@@ -221,17 +222,6 @@ const struct rtcp_mfi *rtcp_mfi_lubanlite(void);
  * certificate body.  Runs from the 'carplay_mfi' shell command.
  */
 void rtcp_mfi_lubanlite_dump(const char *i2c_bus_name, uint8_t address);
-
-/*
- * Fills output with bytes from the ArtInChip CE true random number generator.
- * Usable as struct rtcp_os.random.  Returns false when the CE driver is not
- * built in or the generator fails/times out; callers must then refuse to
- * start pairing rather than substitute a weaker source.
- *
- * The completion unit is inferred from the CE register layout and is not yet
- * board-verified; see rtcp_random_lubanlite.c and the port README.
- */
-bool rtcp_lubanlite_random(uint8_t *output, size_t len);
 
 /* Release only the last accepted iAP2 bootstrap ACL, retaining bonds/listener. */
 unsigned rtcp_bt_lubanlite_bootstrap_generation(void);

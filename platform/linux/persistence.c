@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #ifndef PROJECTION_AA_ONLY
+#include "carplay_linux.h"
 #include "airplay_pairing_store.h"
 #include "mbedtls/platform_util.h"
 #include "rtcp_linux.h"
@@ -22,14 +23,14 @@ static int file_load(const char *path, uint8_t *data, size_t capacity, size_t *l
     *exists = false;
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0)
-        return errno == ENOENT ? RTCP_OK : RTCP_EIO;
+        return errno == ENOENT ? PROJECTION_OK : PROJECTION_EIO;
     *exists = true;
     struct stat attributes;
     if (fstat(fd, &attributes) != 0 || !S_ISREG(attributes.st_mode) ||
         (attributes.st_mode & 0077) != 0 || (uintmax_t)attributes.st_size > capacity)
     {
         close(fd);
-        return RTCP_EIO;
+        return PROJECTION_EIO;
     }
     while (*length < (size_t)attributes.st_size)
     {
@@ -39,11 +40,11 @@ static int file_load(const char *path, uint8_t *data, size_t capacity, size_t *l
         if (count <= 0)
         {
             close(fd);
-            return RTCP_EIO;
+            return PROJECTION_EIO;
         }
         *length += (size_t)count;
     }
-    return close(fd) == 0 ? RTCP_OK : RTCP_EIO;
+    return close(fd) == 0 ? PROJECTION_OK : PROJECTION_EIO;
 }
 
 int carplay_file_load(const char *path, uint8_t *data, size_t capacity, size_t *length)
@@ -57,22 +58,22 @@ int carplay_file_save(const char *path, const uint8_t *data, size_t length)
     char directory[256], temporary[272];
     int count = snprintf(directory, sizeof(directory), "%s", path);
     if (count < 0 || (size_t)count >= sizeof(directory))
-        return RTCP_EINVAL;
+        return PROJECTION_EINVAL;
     char *separator = strrchr(directory, '/');
     if (!separator || separator == directory)
-        return RTCP_EINVAL;
+        return PROJECTION_EINVAL;
     *separator = '\0';
     count = snprintf(temporary, sizeof(temporary), "%s/.pair-XXXXXX", directory);
     if (count < 0 || (size_t)count >= sizeof(temporary))
-        return RTCP_EINVAL;
+        return PROJECTION_EINVAL;
     int parent = open(directory, O_DIRECTORY | O_CLOEXEC | O_RDONLY);
     if (parent < 0)
-        return RTCP_EIO;
+        return PROJECTION_EIO;
     int fd = mkostemp(temporary, O_CLOEXEC);
     if (fd < 0)
     {
         close(parent);
-        return RTCP_EIO;
+        return PROJECTION_EIO;
     }
     size_t offset = 0;
     while (offset < length)
@@ -91,7 +92,7 @@ int carplay_file_save(const char *path, const uint8_t *data, size_t length)
     if (!complete)
         unlink(temporary);
     close(parent);
-    return complete ? RTCP_OK : RTCP_EIO;
+    return complete ? PROJECTION_OK : PROJECTION_EIO;
 }
 
 #ifndef PROJECTION_AA_ONLY
@@ -131,21 +132,21 @@ int demo_identity_open(demo_identity_t *identity, const char *directory,
     if (snprintf(path, sizeof(path), "%s/identity.seed", directory) >= (int)sizeof(path) ||
         snprintf(identity->store, sizeof(identity->store), "%s/airplay-pairings", directory) >=
             (int)sizeof(identity->store))
-        return RTCP_EINVAL;
+        return PROJECTION_EINVAL;
     uint8_t seed[AIRPLAY_ED25519_SEED_BYTES];
     size_t length;
     bool exists;
     int result = file_load(path, seed, sizeof(seed), &length, &exists);
-    if (result == RTCP_OK && !exists)
+    if (result == PROJECTION_OK && !exists)
     {
-        result = random_bytes(seed, sizeof(seed), NULL) ? carplay_file_save(path, seed, sizeof(seed)) : RTCP_EIO;
+        result = random_bytes(seed, sizeof(seed), NULL) ? carplay_file_save(path, seed, sizeof(seed)) : PROJECTION_EIO;
         length = sizeof(seed);
     }
-    bool ready = result == RTCP_OK && length == sizeof(seed) &&
+    bool ready = result == PROJECTION_OK && length == sizeof(seed) &&
                  airplay_ed25519_keypair_from_seed(seed, &identity->keys);
     mbedtls_platform_zeroize(seed, sizeof(seed));
     if (!ready)
-        return RTCP_EIO;
+        return PROJECTION_EIO;
 
     const uint8_t *key = identity->keys.public_key;
     snprintf(identity->device_id, sizeof(identity->device_id), "%02X:%02X:%02X:%02X:%02X:%02X",
@@ -155,7 +156,7 @@ int demo_identity_open(demo_identity_t *identity, const char *directory,
 
     airplay_pairing_store_backend_t backend = { .load = load, .save = save, .context = identity->store };
     result = airplay_pairing_store_init(&backend);
-    if (result != RTCP_OK)
+    if (result != PROJECTION_OK)
         return result;
     pairing->pair_setup = (rtcp_pair_setup_provider_t){
         .pairing_code = "3939",
@@ -177,6 +178,6 @@ int demo_identity_open(demo_identity_t *identity, const char *directory,
         .lookup_controller = airplay_pairing_store_lookup_controller,
         .provider_context = identity,
     };
-    return RTCP_OK;
+    return PROJECTION_OK;
 }
 #endif

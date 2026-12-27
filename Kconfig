@@ -11,17 +11,39 @@ config PROJECTION_CARPLAY
       Disable for independent Android Auto TCP video or a custom receiver.
       The reference LVGL launcher requires this integration.
 
+config PROJECTION_EXTERNAL_RANDOM
+    bool "Host-provided cryptographically secure random source"
+    default n
+    help
+      Implement projection_random from projection/entropy.h in the host.
+      Return false on any failure. The built-in provider uses ArtInChip CE.
+
+config PROJECTION_CHERRYUSB_DIR
+    string "CherryUSB directory (relative to project root or absolute)"
+    default ""
+    help
+      CHERRYUSB_ROOT overrides this setting. Leave empty for the host include
+      paths or the default Luban-Lite package location.
+
 config PROJECTION_EXTERNAL_VIDEO
     bool "Use a host-provided video backend"
     default n
     help
-      Link the host implementation of projection/video.h in your application.
-      CarPlay hosts also provide the RT-Thread observer and diagnostic hooks
-      in platform/video_sink_rtthread.h. The default backend uses AIC MPP/DE.
+      Link the five functions in projection/video.h. The runtime supplies
+      observer handling and diagnostics for both protocols.
+
+config PROJECTION_VIDEO_BACKEND_OPS
+    bool "Provide a projection_video_backend operation table"
+    depends on PROJECTION_EXTERNAL_VIDEO
+    default n
+    help
+      Implement projection_video_backend from projection/rtthread_video.h
+      to provide optional native statistics and worker detection.
 
 config PROJECTION_RTTHREAD_AA_TCP
     bool "Android Auto TCP video receiver (MSH, experimental)"
-    depends on RTAA_PORT_LWIP_SOCKET && RT_USING_FINSH && RT_USING_DFS && AIC_CE_DRV
+    depends on RTAA_PORT_LWIP_SOCKET && RT_USING_FINSH && RT_USING_DFS
+    depends on PROJECTION_EXTERNAL_RANDOM || (AIC_CE_DRV && DRIVER_HAL_EN)
     depends on PROJECTION_EXTERNAL_VIDEO || (LPKG_MPP && AIC_MPP_H264_DEC_ENABLE && AIC_DE_DRV)
     depends on !PROJECTION_CARPLAY || (RTCARPLAY_AUTO_CONNECT && RTCARPLAY_VIDEO)
     default n
@@ -39,6 +61,12 @@ config PROJECTION_RTTHREAD_AA_USB
       Arm a physical connector with aa_video usb BUS HUB PORT and attach
       the phone. Uses the existing receiver, display and audio session.
 
+config PROJECTION_AA_DEFAULT_USB_PORT
+    bool "Use USB bus 0 hub 1 port 1 for launcher AOA"
+    depends on PROJECTION_RTTHREAD_AA_USB
+    default y if AIC_USING_USB1_HOST && !AIC_USING_USB0_HOST && !AIC_USING_USB0_OTG
+    default n
+
 if PROJECTION_CARPLAY
 
 config PROJECTION_RTTHREAD_AA_WIRELESS
@@ -51,7 +79,7 @@ config RTCARPLAY_SINGLE_SCREEN_FUSION
     select LV_FONT_MONTSERRAT_12
     bool "Single-screen CarPlay and local vehicle instruments"
     default y if RTCARPLAY_DEMO_LAUNCHER
-    depends on RTCARPLAY_DEMO_LAUNCHER
+    depends on RTCARPLAY_DEMO_LAUNCHER && !PROJECTION_EXTERNAL_VIDEO
     help
       Application display modes FULLSCREEN/FUSION/LOCAL. Uses hardware DE
       video positioning and UI-layer cropping on the single D213 panel.

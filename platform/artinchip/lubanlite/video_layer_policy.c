@@ -11,7 +11,7 @@
 
 #if defined(RTCARPLAY_SINGLE_SCREEN_FUSION)
 #include "fusion_display.h"
-#include "rtcp/rtcp.h"
+#include "projection/status.h"
 
 static rt_device_t fusion_fb;
 static struct aicfb_layer_data original_layer;
@@ -36,19 +36,19 @@ void carplay_launcher_video_event(bool active, void *context)
 int carplay_launcher_fusion_apply(const carplay_fusion_snapshot_t *s)
 {
     if (!s || !s->initialized)
-        return RTCP_ESTATE;
+        return PROJECTION_ESTATE;
     if (applied && s->effective == applied_mode)
-        return RTCP_OK;
+        return PROJECTION_OK;
     applied = false;
     if (!fusion_fb)
         fusion_fb = rt_device_find("aicfb");
     if (!fusion_fb)
-        return RTCP_ENOENT;
+        return PROJECTION_ENOENT;
     struct aicfb_layer_data current = { .layer_id = AICFB_LAYER_TYPE_UI, .rect_id = 0 };
     struct aicfb_alpha_config alpha = { .layer_id = AICFB_LAYER_TYPE_UI };
     if (rt_device_control(fusion_fb, AICFB_GET_LAYER_CONFIG, &current) < 0 ||
         rt_device_control(fusion_fb, AICFB_GET_ALPHA_CONFIG, &alpha) < 0)
-        return RTCP_EIO;
+        return PROJECTION_EIO;
     if (!captured)
     {
         original_layer = current;
@@ -68,7 +68,7 @@ int carplay_launcher_fusion_apply(const carplay_fusion_snapshot_t *s)
         if (original_layer.buf.crop_en || original_layer.pos.x || original_layer.pos.y ||
             current.buf.size.width != s->width || current.buf.size.height != s->height ||
             !s->local_width || s->local_width >= s->width)
-            return RTCP_EINVAL;
+            return PROJECTION_EINVAL;
         next.pos.x = s->width - s->local_width;
         next.pos.y = 0;
         next.buf.crop_en = 1;
@@ -92,17 +92,17 @@ int carplay_launcher_fusion_apply(const carplay_fusion_snapshot_t *s)
         next_alpha.value = 0;
     }
     if (rt_device_control(fusion_fb, AICFB_UPDATE_LAYER_CONFIG, &next) < 0)
-        return RTCP_EIO;
+        return PROJECTION_EIO;
     if (rt_device_control(fusion_fb, AICFB_UPDATE_ALPHA_CONFIG, &next_alpha) < 0 ||
         rt_device_control(fusion_fb, AICFB_WAIT_FOR_VSYNC, NULL) < 0)
     {
         (void)rt_device_control(fusion_fb, AICFB_UPDATE_LAYER_CONFIG, &current);
         (void)rt_device_control(fusion_fb, AICFB_UPDATE_ALPHA_CONFIG, &alpha);
-        return RTCP_EIO;
+        return PROJECTION_EIO;
     }
     applied_mode = s->effective;
     applied = true;
-    return RTCP_OK;
+    return PROJECTION_OK;
 }
 #else
 /* The reference application owns the entire launcher UI layer. A host with

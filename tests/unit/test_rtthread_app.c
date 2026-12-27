@@ -195,7 +195,7 @@ void rtcp_bt_lubanlite_pairing_status(rtcp_bt_pairing_status_t *out)
     memset(out, 0, sizeof(*out));
 }
 
-bool rtcp_lubanlite_random(uint8_t *data, size_t length)
+bool projection_random(uint8_t *data, size_t length)
 {
     return rtcp_os_rtthread.random(data, length);
 }

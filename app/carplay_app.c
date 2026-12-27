@@ -2197,7 +2197,7 @@ static int carplay_app_start_owned(const carplay_app_config_t *config)
     s_receiver_shutting_down = false;
     s_receiver_stop = false;
     app->os = rtcp_os_rtthread;
-    app->os.random = rtcp_lubanlite_random;
+    app->os.random = projection_random;
     app->width = config->width_pixels;
     app->height = config->height_pixels;
     app->max_fps = carplay_preferences_get(CARPLAY_PREF_HIGH_FPS, CARPLAY_PREF_HIGH_FPS_DEFAULT) ? 60U : 30U;
@@ -3041,8 +3041,8 @@ static int cmd_carplay_randtest(int argc, char **argv)
     (void)argv;
     uint8_t first[32] = { 0 };
     uint8_t second[32] = { 0 };
-    bool ok_first = rtcp_lubanlite_random(first, sizeof(first));
-    bool ok_second = rtcp_lubanlite_random(second, sizeof(second));
+    bool ok_first = projection_random(first, sizeof(first));
+    bool ok_second = projection_random(second, sizeof(second));
     for (size_t i = 0U; i < sizeof(first); ++i)
     {
         rt_kprintf("%02x", first[i]);
