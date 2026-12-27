@@ -318,7 +318,10 @@ def main(temp, listener):
         try:
             stream, _ = listener.accept()
             with stream:
-                if '--compare' not in sys.argv:
+                if '--aa-only' in sys.argv:
+                    contender = subprocess.run(command, capture_output=True, timeout=5)
+                    assert contender.returncode == 1 and b'cannot acquire state directory' in contender.stderr
+                elif '--compare' not in sys.argv:
                     contender = subprocess.run([sys.argv[1], '--lan', 'lo', '--headless', '--state-dir', temp],
                                                capture_output=True, timeout=5)
                     assert contender.returncode == 1 and b'state lock in use' in contender.stderr
